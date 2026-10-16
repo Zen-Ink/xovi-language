@@ -1,0 +1,10 @@
+QT += core gui qml
+TEMPLATE = lib
+TARGET = xovi-language
+CONFIG += shared plugin no_plugin_name_prefix c++17
+unix: QMAKE_LFLAGS += -Wl,-Bsymbolic-functions
+isEmpty(XOVI_SDK): XOVI_SDK = $$PWD/../rm-xovi-extensions/sdk
+INCLUDEPATH += $$XOVI_SDK $$OUT_PWD
+SOURCES += src/Language.cpp src/main.cpp $$OUT_PWD/xovi.cpp
+HEADERS += src/Language.h
+RESOURCES += resources.qrc

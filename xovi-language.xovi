@@ -1,0 +1,18 @@
+version 0.1.0
+depends-on qt-resource-rebuilder:0.3.0
+import? qt-resource-rebuilder$qmldiff_add_external_diff
+override _ZN16QCoreApplication17installTranslatorEP11QTranslator
+import? _ZN16QCoreApplication17installTranslatorEP11QTranslator
+resource language327:qmd/language_3_27.qmd
+resource language328:qmd/language_3_28.qmd
+resource language329:qmd/language_3_29.qmd
+global-meta
+    id = "xovi-language"
+    name = "Language"
+    description = "Shared native and plugin language selection"
+    requiresXovi = ">=0.3.0"
+    requiresExtensions = "qt-resource-rebuilder:>=0.3.0"
+    architectures = "aarch64,arm"
+    xochitlVersions = "3.27.x.x,3.28.x.x,3.29.x.x"
+    entry = "xovi-language.so"
+end

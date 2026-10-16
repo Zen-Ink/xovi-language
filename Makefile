@@ -1,0 +1,17 @@
+ARCH ?= native
+XOVI_REPO ?= $(abspath ../xovi)
+BUILD_DIR = $(CURDIR)/build/$(ARCH)
+.PHONY: all package inspect
+all:
+	mkdir -p "$(BUILD_DIR)"
+	python3 "$(XOVI_REPO)/util/xovigen.py" -o "$(BUILD_DIR)/xovi.cpp" -H "$(BUILD_DIR)/xovi.h" -m "$(BUILD_DIR)/manifest.json" --manifest-entry xovi-language.so xovi-language.xovi
+	qmake -o "$(BUILD_DIR)/Makefile" xovi-language.pro
+	$(MAKE) -C "$(BUILD_DIR)"
+package: all
+	python3 ../rm-xovi-extensions/scripts/normalize_package_manifest.py "$(BUILD_DIR)/manifest.json" $(ARCH) --binary "$(BUILD_DIR)/xovi-language.so"
+	tar -czf "$(BUILD_DIR)/xovi-language.tar.gz" -C "$(BUILD_DIR)" manifest.json xovi-language.so
+
+# Native host diagnostic, never writes preferences or loads device services.
+inspect:
+	mkdir -p build/native
+	$(CXX) -fPIC tools/inspect.cpp $$(pkg-config --cflags --libs Qt5Core) -o build/native/inspect

@@ -1,0 +1,35 @@
+AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE Background[.id=root]
+        LOCATE AFTER ALL
+        INSERT {
+            Component.onCompleted: Language.attachNative(languageSettings)
+            onLanguageSettingsChanged: Language.attachNative(languageSettings)
+        }
+    END TRAVERSE
+    TRAVERSE Background > Component[.id=languageDialog] > SelectionComponent[.objectName="SystemLanguageDialog"]
+        LOCATE BEFORE model
+        REPLACE model WITH { model: Language.availableLanguages.map(item => item.code) }
+        REPLACE display WITH { display: (code) => Language.displayName(code) }
+    END TRAVERSE
+    TRAVERSE Background > ColumnLayout[.id=column] > ArkControls.Cell[.id=languages] > ArkControls.CellItem[.objectName="SystemLanguage"]
+        LOCATE BEFORE status
+        REPLACE status WITH { status: Language.displayName(languageSettings.languageCode) }
+    END TRAVERSE
+END AFFECT
+AFFECT /qt/qml/xofm/libs/localization/qml/LanguageSelector.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE ListView[.id=root]
+        LOCATE BEFORE model
+        REPLACE model WITH { model: Language.availableLanguages.map(item => item.code) }
+        LOCATE AFTER ALL
+        INSERT {
+            Component.onCompleted: Language.attachNative(languageSettings)
+            onLanguageSettingsChanged: Language.attachNative(languageSettings)
+        }
+    END TRAVERSE
+    TRAVERSE ListView > ArkControls.SelectableItem
+        LOCATE BEFORE text
+        REPLACE text WITH { text: Language.displayName(modelData) }
+    END TRAVERSE
+END AFFECT
