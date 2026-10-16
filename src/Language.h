@@ -5,6 +5,14 @@
 #include <QTranslator>
 #include <QFileSystemWatcher>
 #include <QTimer>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
+#include <QJsonObject>
+#include <QHash>
+#include <QQueue>
+#include <QElapsedTimer>
+#include <memory>
 
 class Language : public QObject {
     Q_OBJECT
@@ -16,7 +24,9 @@ class Language : public QObject {
     Q_PROPERTY(bool selectionPersisted READ selectionPersisted NOTIFY selectionChanged)
     Q_PROPERTY(QString selectionError READ selectionError NOTIFY selectionChanged)
 public:
-    explicit Language(QObject *parent = nullptr);
+    explicit Language(QObject *parent = nullptr, const QString &socketPath = {});
+    ~Language() override;
+    bool ipcListening() const { return server_.isListening(); }
     static Language *shared();
     static void observeTranslator(QTranslator *translator);
     QVariant availableLanguages() const { return languages_; }
@@ -39,6 +49,22 @@ private slots:
     void syncPersistedLanguage();
     void confirmPersistence();
 private:
+    struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; };
+    QLocalServer server_;
+    std::unique_ptr<QLockFile> socketLock_;
+    QHash<QLocalSocket *, Client> clients_;
+    QString instanceId_;
+    quint64 revision_ = 0;
+    QJsonObject operation_;
+    QHash<QString, QJsonObject> operations_;
+    QQueue<QString> operationOrder_;
+    void startIpc(const QString &path);
+    void readClient(QLocalSocket *socket);
+    void handleRequest(QLocalSocket *socket, const QJsonObject &request);
+    void send(QLocalSocket *socket, const QJsonObject &message);
+    QJsonObject snapshot() const;
+    void publish();
+    bool beginSelection(const QString &code, const QString &operationId);
     QVariantList languages_;
     QString lastScanTime_;
     QPointer<QObject> settings_;
@@ -48,6 +74,6 @@ private:
     QTimer persistenceTimer_;
     QString requestedCode_, selectionError_;
     bool selectionPending_ = false, selectionPersisted_ = false;
-    int persistenceAttempts_ = 0;
+    QElapsedTimer persistenceElapsed_;
     void watchSettings();
 };

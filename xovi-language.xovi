@@ -1,4 +1,4 @@
-version 0.1.1
+version 0.2.0
 depends-on qt-resource-rebuilder:0.3.0
 import? qt-resource-rebuilder$qmldiff_add_external_diff
 override _ZN16QCoreApplication17installTranslatorEP11QTranslator

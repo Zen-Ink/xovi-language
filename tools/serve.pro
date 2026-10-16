@@ -1,0 +1,9 @@
+QT += core network
+CONFIG += console c++17
+CONFIG -= app_bundle
+TEMPLATE = app
+TARGET = language-serve
+INCLUDEPATH += ../src
+SOURCES += serve.cpp ../src/Language.cpp ../src/LanguageIpc.cpp
+HEADERS += ../src/Language.h
+RESOURCES += ../resources.qrc

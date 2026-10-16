@@ -1,0 +1,184 @@
+#include "Language.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace {
+constexpr int maxFrame = 4096, maxOutput = 65536, maxClients = 16, maxOperations = 64;
+bool validId(const QString &id) {
+    static const QRegularExpression pattern("^[A-Za-z0-9._:-]{1,128}$");
+    return pattern.match(id).hasMatch();
+}
+}
+
+Language::~Language() {
+    server_.close();
+    for (auto *socket : clients_.keys()) {
+        socket->disconnect(this);
+        socket->abort();
+        delete socket;
+    }
+    clients_.clear();
+}
+
+void Language::startIpc(const QString &path) {
+    const auto directory = QFileInfo(path).absolutePath();
+    const auto directoryBytes = QFile::encodeName(directory);
+    const auto socketBytes = QFile::encodeName(path);
+    if (!QFileInfo(path).isAbsolute() || socketBytes.size() >= int(sizeof(sockaddr_un{}.sun_path))) return;
+    struct stat info{};
+    if (::lstat(directoryBytes.constData(), &info) != 0) {
+        if (!QDir().mkpath(directory) || ::chmod(directoryBytes.constData(), 0700)) return;
+    }
+    if (::lstat(directoryBytes.constData(), &info) || !S_ISDIR(info.st_mode)
+        || info.st_uid != geteuid() || (info.st_mode & 0077)) return;
+    socketLock_ = std::make_unique<QLockFile>(path + ".lock");
+    socketLock_->setStaleLockTime(0);
+    if (!socketLock_->tryLock(0)) return;
+    if (::lstat(socketBytes.constData(), &info) == 0) {
+        if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid()) return;
+        QLocalSocket probe;
+        probe.connectToServer(path);
+        if (probe.waitForConnected(100)) return;
+        if (probe.error() != QLocalSocket::ConnectionRefusedError
+            && probe.error() != QLocalSocket::ServerNotFoundError) return;
+        if (!QLocalServer::removeServer(path)) return;
+    }
+    server_.setSocketOptions(QLocalServer::UserAccessOption);
+    server_.setMaxPendingConnections(maxClients);
+    if (!server_.listen(path)) return;
+    if (::chmod(socketBytes.constData(), 0600)) { server_.close(); return; }
+    connect(&server_, &QLocalServer::newConnection, this, [this] {
+        while (server_.hasPendingConnections()) {
+            auto *socket = server_.nextPendingConnection();
+            if (!socket) continue;
+            struct ucred peer{};
+            socklen_t length = sizeof(peer);
+            if (clients_.size() >= maxClients || getsockopt(int(socket->socketDescriptor()),
+                SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != geteuid()) {
+                socket->abort(); socket->deleteLater(); continue;
+            }
+            auto *deadline = new QTimer(socket);
+            deadline->setSingleShot(true);
+            deadline->setInterval(5000);
+            connect(deadline, &QTimer::timeout, socket, &QLocalSocket::abort);
+            deadline->start();
+            socket->setReadBufferSize(maxFrame + 1);
+            clients_.insert(socket, {{}, false, deadline});
+            connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+                clients_.remove(socket); socket->deleteLater();
+            });
+            connect(socket, &QLocalSocket::readyRead, this, [this, socket] { readClient(socket); });
+            if (socket->bytesAvailable()) readClient(socket);
+        }
+    });
+}
+
+QJsonObject Language::snapshot() const {
+    return {{"instanceId", instanceId_}, {"revision", QString::number(revision_)},
+        {"ready", ready()}, {"languageCode", languageCode()},
+        {"availableLanguages", QJsonArray::fromVariantList(languages_)},
+        {"operation", operation_.isEmpty() ? QJsonObject{{"state", "idle"}} : operation_}};
+}
+
+void Language::publish() {
+    ++revision_;
+    if (!operation_.isEmpty()) {
+        const auto id = operation_.value("operationId").toString();
+        const auto previous = operations_.value(id);
+        if (previous.isEmpty() || previous.value("state") == "pending") {
+            operation_["state"] = selectionPending_ ? "pending" : selectionPersisted_ ? "persisted" : "error";
+            operation_["error"] = selectionError_;
+            if (previous.isEmpty()) operationOrder_.enqueue(id);
+            operations_[id] = operation_;
+        } else {
+            // Completed operations are historical results, not current language.
+            operation_ = previous;
+        }
+        while (operationOrder_.size() > maxOperations) operations_.remove(operationOrder_.dequeue());
+    }
+    const QJsonObject event{{"v", 1}, {"event", "language.changed"}, {"snapshot", snapshot()}};
+    for (auto *socket : clients_.keys())
+        if (clients_.value(socket).subscribed) send(socket, event);
+}
+
+void Language::send(QLocalSocket *socket, const QJsonObject &message) {
+    const auto frame = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+    if (frame.size() > maxOutput || socket->bytesToWrite() + frame.size() > maxOutput) {
+        socket->abort(); return;
+    }
+    if (socket->write(frame) != frame.size()) socket->abort();
+}
+
+void Language::readClient(QLocalSocket *socket) {
+    if (!clients_.contains(socket)) return;
+    auto &client = clients_[socket];
+    client.input += socket->read(maxFrame + 1 - client.input.size());
+    // Limit each event-loop turn; queued continuation preserves UI responsiveness.
+    for (int count = 0; count < 16; ++count) {
+        const auto newline = client.input.indexOf('\n');
+        if (newline < 0) break;
+        const auto frame = client.input.left(newline);
+        client.input.remove(0, newline + 1);
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(frame, &error);
+        if (frame.size() > maxFrame || error.error != QJsonParseError::NoError || !document.isObject()) {
+            socket->abort(); return;
+        }
+        handleRequest(socket, document.object());
+        if (!clients_.contains(socket)) return;
+        client.deadline->start();
+    }
+    if (client.input.size() > maxFrame) { socket->abort(); return; }
+    if (client.input.isEmpty() && client.subscribed) client.deadline->stop();
+    else if (!client.deadline->isActive()) client.deadline->start();
+    if (client.input.contains('\n') || socket->bytesAvailable())
+        QTimer::singleShot(0, socket, [this, socket] { readClient(socket); });
+}
+
+void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
+    const auto id = request.value("id").toString();
+    const auto method = request.value("method").toString();
+    auto reply = [&](bool ok, const QString &error = {}, const QJsonObject &operation = {}) {
+        QJsonObject response{{"v", 1}, {"id", id}, {"ok", ok}, {"snapshot", snapshot()}};
+        if (!error.isEmpty()) response["error"] = QJsonObject{{"code", error}};
+        if (!operation.isEmpty()) response["operation"] = operation;
+        send(socket, response);
+    };
+    if (request.value("v") != QJsonValue(1) || !validId(id)) { reply(false, "invalid-request"); return; }
+    if (method == "get" || method == "subscribe") {
+        const auto op = request.value("operationId").toString();
+        if (request.size() != 3 && !(method == "get" && request.size() == 5
+            && validId(op) && request.contains("instanceId"))) { reply(false, "invalid-request"); return; }
+        if (!op.isEmpty()) {
+            if (request.value("instanceId").toString() != instanceId_) { reply(false, "instance-changed"); return; }
+            if (!operations_.contains(op)) { reply(false, "operation-unknown"); return; }
+        }
+        reply(true, {}, operations_.value(op));
+        if (method == "subscribe" && clients_.contains(socket)) clients_[socket].subscribed = true;
+        return;
+    }
+    if (method != "select") { reply(false, "unknown-method"); return; }
+    const auto op = request.value("operationId").toString();
+    const auto code = request.value("code").toString();
+    if (request.size() != 7 || !validId(op) || code.isEmpty() || code.size() > 64
+        || !request.value("expectedRevision").isString()) { reply(false, "invalid-request"); return; }
+    if (request.value("instanceId").toString() != instanceId_) { reply(false, "instance-changed"); return; }
+    if (operations_.contains(op)) {
+        const auto previous = operations_.value(op);
+        if (previous.value("requestedCode").toString() != code) { reply(false, "operation-conflict"); return; }
+        reply(previous.value("state") != "error", previous.value("error").toString(), previous);
+        return;
+    }
+    if (selectionPending_) { reply(false, "busy"); return; }
+    if (request.value("expectedRevision").toString() != QString::number(revision_)) { reply(false, "conflict"); return; }
+    if (!ready()) { reply(false, "unavailable"); return; }
+    const bool accepted = beginSelection(code, op);
+    reply(accepted, accepted ? QString() : operation_.value("error").toString(), operation_);
+}

@@ -9,9 +9,15 @@
 #include <QSet>
 #include <QThread>
 #include <QSettings>
+#include <QFileInfo>
+#include <QUuid>
 
-Language::Language(QObject *parent) : QObject(parent) {
+Language::Language(QObject *parent, const QString &socketPath) : QObject(parent),
+    instanceId_(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     setObjectName("xoviLanguageV1");
+    connect(this, &Language::languagesChanged, this, &Language::publish);
+    connect(this, &Language::languageChanged, this, &Language::publish);
+    connect(this, &Language::selectionChanged, this, &Language::publish);
     rescan();
     debounce_.setSingleShot(true);
     debounce_.setInterval(150);
@@ -20,9 +26,16 @@ Language::Language(QObject *parent) : QObject(parent) {
     connect(&debounce_, &QTimer::timeout, this, &Language::syncPersistedLanguage);
     persistenceTimer_.setInterval(100);
     connect(&persistenceTimer_, &QTimer::timeout, this, &Language::confirmPersistence);
+    if (!socketPath.isEmpty()) {
+        startIpc(socketPath);
+        if (!ipcListening()) qWarning("[xovi-language] Local language endpoint unavailable");
+    }
 }
 Language *Language::shared() {
-    static auto *instance = new Language(QCoreApplication::instance());
+    // Never open the device endpoint in a renderer or host inspection process.
+    static auto *instance = new Language(QCoreApplication::instance(),
+        QFileInfo(QCoreApplication::applicationFilePath()).fileName() == "xochitl"
+            ? QStringLiteral("/home/root/.local/share/xovi-language/control.sock") : QString());
     return instance;
 }
 QString Language::languageCode() const {
@@ -66,7 +79,7 @@ void Language::attachNative(QObject *settings) {
     disconnect(destroyed_);
     persistenceTimer_.stop();
     selectionPending_ = selectionPersisted_ = false;
-    selectionError_.clear();
+    selectionError_ = operation_.isEmpty() ? QString() : QStringLiteral("native-replaced");
     emit selectionChanged();
     settings_ = settings;
     watchSettings();
@@ -88,12 +101,24 @@ void Language::synchronize() {
     const auto code = settings_->property("languageCode").toString();
     if (code.isEmpty()) return;
     QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
+    if (selectionPending_ && code != requestedCode_) {
+        persistenceTimer_.stop();
+        selectionPending_ = selectionPersisted_ = false;
+        selectionError_ = QStringLiteral("selection-conflict");
+        emit selectionChanged();
+    }
     emit languageChanged();
 }
 bool Language::selectLanguage(const QString &code) {
+    return beginSelection(code, QUuid::createUuid().toString(QUuid::WithoutBraces));
+}
+bool Language::beginSelection(const QString &code, const QString &operationId) {
     if (selectionPending_) return false;
+    operation_ = {{"operationId", operationId}, {"requestedCode", code}};
     selectionPersisted_ = false;
     auto failed = [this](const char *error) {
+        persistenceTimer_.stop();
+        selectionPending_ = false;
         selectionError_ = QString::fromLatin1(error);
         emit selectionChanged();
         return false;
@@ -102,14 +127,15 @@ bool Language::selectLanguage(const QString &code) {
     bool found = false;
     for (const auto &row : languages_) if (row.toMap().value("code").toString() == code) found = true;
     if (!found) return failed("language-unavailable");
-    if (!settings_->setProperty("languageCode", code) || settings_->property("languageCode").toString() != code)
-        return failed("native-rejected");
-    synchronize();
     requestedCode_ = code;
     selectionError_.clear();
     selectionPending_ = true;
-    persistenceAttempts_ = 0;
+    persistenceElapsed_.start();
     emit selectionChanged();
+    if (!settings_ || !settings_->setProperty("languageCode", code) || !settings_ || settings_->property("languageCode").toString() != code)
+        return failed("native-rejected");
+    if (!selectionPending_) return false;
+    synchronize();
     confirmPersistence();
     if (selectionPending_) persistenceTimer_.start();
     return true;
@@ -129,7 +155,7 @@ void Language::confirmPersistence() {
     if (persistedCode == "en_US") persistedCode = "en";
     selectionPersisted_ = settings_ && settings_->property("languageCode").toString() == requestedCode_
         && persistedCode == requestedCode_;
-    if (!selectionPersisted_ && ++persistenceAttempts_ < 30) return;
+    if (!selectionPersisted_ && persistenceElapsed_.elapsed() < 3000) return;
     persistenceTimer_.stop();
     selectionPending_ = false;
     if (!selectionPersisted_) selectionError_ = QStringLiteral("persistence-unconfirmed");
