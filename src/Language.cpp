@@ -18,6 +18,8 @@ Language::Language(QObject *parent) : QObject(parent) {
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, [this]() { debounce_.start(); });
     connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this]() { debounce_.start(); });
     connect(&debounce_, &QTimer::timeout, this, &Language::syncPersistedLanguage);
+    persistenceTimer_.setInterval(100);
+    connect(&persistenceTimer_, &QTimer::timeout, this, &Language::confirmPersistence);
 }
 Language *Language::shared() {
     static auto *instance = new Language(QCoreApplication::instance());
@@ -62,12 +64,20 @@ void Language::attachNative(QObject *settings) {
     if (!property.isWritable() || !property.hasNotifySignal()) return;
     disconnect(changed_);
     disconnect(destroyed_);
+    persistenceTimer_.stop();
+    selectionPending_ = selectionPersisted_ = false;
+    selectionError_.clear();
+    emit selectionChanged();
     settings_ = settings;
     watchSettings();
     changed_ = connect(settings, property.notifySignal(), this,
         metaObject()->method(metaObject()->indexOfSlot("synchronize()")));
     destroyed_ = connect(settings, &QObject::destroyed, this, [this]() {
         settings_.clear();
+        persistenceTimer_.stop();
+        selectionPending_ = selectionPersisted_ = false;
+        selectionError_ = QStringLiteral("native-unavailable");
+        emit selectionChanged();
         emit languageChanged();
     });
     rescan();
@@ -81,12 +91,49 @@ void Language::synchronize() {
     emit languageChanged();
 }
 bool Language::selectLanguage(const QString &code) {
-    if (!settings_) return false;
+    if (selectionPending_) return false;
+    selectionPersisted_ = false;
+    auto failed = [this](const char *error) {
+        selectionError_ = QString::fromLatin1(error);
+        emit selectionChanged();
+        return false;
+    };
+    if (!settings_) return failed("native-unavailable");
     bool found = false;
     for (const auto &row : languages_) if (row.toMap().value("code").toString() == code) found = true;
-    if (!found || !settings_->setProperty("languageCode", code)) return false;
+    if (!found) return failed("language-unavailable");
+    if (!settings_->setProperty("languageCode", code) || settings_->property("languageCode").toString() != code)
+        return failed("native-rejected");
     synchronize();
-    return settings_->property("languageCode").toString() == code;
+    requestedCode_ = code;
+    selectionError_.clear();
+    selectionPending_ = true;
+    persistenceAttempts_ = 0;
+    emit selectionChanged();
+    confirmPersistence();
+    if (selectionPending_) persistenceTimer_.start();
+    return true;
+}
+void Language::confirmPersistence() {
+    if (!selectionPending_) return;
+    QString persistedCode;
+    // Same precedence as Core. Native settings are the only writer here.
+    for (const auto *path : {"/data/xochitl.conf", "/var/lib/uboot/xochitl/xochitl.conf", "/home/root/.config/remarkable/xochitl.conf"}) {
+        if (!QFile::exists(QString::fromLatin1(path))) continue;
+        QSettings persisted(QString::fromLatin1(path), QSettings::IniFormat);
+        persisted.sync();
+        if (persisted.status() != QSettings::NoError) break;
+        persistedCode = persisted.value("Language").toString().replace('-', '_');
+        if (!persistedCode.isEmpty()) break;
+    }
+    if (persistedCode == "en_US") persistedCode = "en";
+    selectionPersisted_ = settings_ && settings_->property("languageCode").toString() == requestedCode_
+        && persistedCode == requestedCode_;
+    if (!selectionPersisted_ && ++persistenceAttempts_ < 30) return;
+    persistenceTimer_.stop();
+    selectionPending_ = false;
+    if (!selectionPersisted_) selectionError_ = QStringLiteral("persistence-unconfirmed");
+    emit selectionChanged();
 }
 void Language::watchSettings() {
     for (const auto *path : {"/data", "/var/lib/uboot/xochitl", "/home/root/.config/remarkable"}) {
@@ -99,6 +146,7 @@ void Language::watchSettings() {
 void Language::syncPersistedLanguage() {
     if (!settings_) return;
     watchSettings();
+    if (selectionPending_) { confirmPersistence(); return; }
     // Preserve external profile-language refresh, with one process-wide owner.
     // Never read fallback files during attach/startup over native startup state.
     for (const auto *path : {"/data/xochitl.conf", "/var/lib/uboot/xochitl/xochitl.conf", "/home/root/.config/remarkable/xochitl.conf"}) {

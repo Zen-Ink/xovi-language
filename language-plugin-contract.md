@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `../xovi-language` next to `rm-xovi-extensions`. No copied plugin source under the extension collection. Version: 0.1.0.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.1.1.
 
 ## QML API
 
@@ -19,6 +19,10 @@ onLanguageSettingsChanged: Language.attachNative(languageSettings)
 | `lastScanTime` | Human-readable scan timestamp |
 | `attachNative(QObject*)` | Idempotent; validates property/notify signal, disconnects old object before rebinding |
 | `selectLanguage(code)` | Returns bool. Rejects unknown codes or missing native object; writes native `languageCode`, checks readback |
+| `selectionPending` | Native selection accepted; persisted configuration is being checked, up to three seconds |
+| `selectionPersisted` | Requested native value matches the saved authoritative `Language` setting; only then may Intro advance |
+| `selectionError` | Empty or `native-unavailable`, `language-unavailable`, `native-rejected`, `persistence-unconfirmed` |
+| `selectionChanged` | Persistence/request state changed; `selectLanguage(true)` alone is not durability confirmation |
 | `displayName(code)` | Local language name from moved language mapping |
 | `rescan()` | Re-read installed native catalogs and emit `languagesChanged` |
 | `languageChanged` | Native selection/readiness changed |
@@ -27,9 +31,9 @@ GUI thread only. C++ compatibility clients find application direct child `xoviLa
 
 ## Intro single page integration
 
-Create an independent language step before cloud selection using the existing Ark components. Its model is `Language.availableLanguages`; label is `modelData.name`, selection compares `modelData.code` with `Language.languageCode`, activation calls `Language.selectLanguage(modelData.code)`. Enable selection only when `Language.ready`. Show bilingual loading copy if native language is not ready. Continue only after a successful selection; do not create another persistent language field in Intro state.
+Create an independent language step before cloud selection using the existing Ark components. Its model is `Language.availableLanguages`; label is `modelData.name`. Keep the chosen row as an in-memory draft, then call `Language.selectLanguage(code)` from Next. Disable selection while `selectionPending`. Continue only when `selectionPersisted` is true; observe `selectionChanged` for deferred native persistence. Show bilingual loading copy when native language is not ready. Do not create another persistent language field in Intro state.
 
-`CommercialIntro.attachLanguageSettings()` already forwards the discovered setup LanguageSettings object into this service. Existing Intro language controls now consume this API without page-layout changes. The following Intro agent owns splitting that row into a separate page. Leave cloud controls and touch delivery unchanged.
+`CommercialIntro.attachLanguageSettings()` forwards the discovered setup LanguageSettings object into this service. Canonical commercial Intro consumes this API on its independent first page. The singleton provider attaches dynamically-created Intro QML engines to the existing SDK retranslation service.
 
 ## Ownership, refresh and persistence
 
@@ -44,9 +48,9 @@ Required load order: `qt-resource-rebuilder >=0.3.0` → `xovi-language >=0.1.0`
 Native translation assets remain firmware-specific. Install the matching loadable `reMarkable_zh_CN.qm` in `/usr/share/remarkable/xochitl/translations` or `:/i18n/translations` **before** showing Chinese. This plugin deliberately does not bundle a stale 3.28 native catalog into 3.29. English source text and Chinese plugin catalogs remain owned by their original plugins. Chinese/English UI acceptance requires the matching native catalog plus each consumer's complete compiled catalog; the scanner does not certify translation coverage. Call `rescan()` after installing a language pack. A missing native Chinese catalog means Chinese is absent from the model, rather than an unusable option.
 
 ```
-bash ../xovi-language/build.sh aarch64
-bash ../xovi-language/build.sh arm32
-bash ../xovi-language/build.sh aarch64 package
+bash xovi-language/build.sh aarch64
+bash xovi-language/build.sh arm32
+bash xovi-language/build.sh aarch64 package
 ```
 
-Each architecture uses one build directory. `XOVI_REPO`, `TOOLCHAIN_ROOT` override sibling defaults. SDK headers default to `../rm-xovi-extensions/sdk` and may be overridden with qmake `XOVI_SDK`. The collection's `build-language` target builds the sibling checkout, and `package-qmd` includes its package. Package layout: `manifest.json` and `xovi-language.so` at archive root. No production push/deployment is part of this change.
+Each architecture uses one build directory. `XOVI_REPO`, `TOOLCHAIN_ROOT` override defaults resolved from the nested repository. SDK headers default to `../sdk` and may be overridden with qmake `XOVI_SDK`. The collection's `build-language` target builds this nested checkout, and `package-qmd` includes its package. Package layout: `manifest.json` and `xovi-language.so` at archive root. No production push/deployment is part of this change.
