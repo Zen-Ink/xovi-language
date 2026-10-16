@@ -4,7 +4,7 @@ BUILD_DIR = $(CURDIR)/build/$(ARCH)
 .PHONY: all package inspect
 all:
 	mkdir -p "$(BUILD_DIR)"
-	python3 "$(XOVI_REPO)/util/xovigen.py" -o "$(BUILD_DIR)/xovi.cpp" -H "$(BUILD_DIR)/xovi.h" -m "$(BUILD_DIR)/manifest.json" --manifest-entry xovi-language.so xovi-language.xovi
+	python3 "$(XOVI_REPO)/util/xovigen.py" -o "$(BUILD_DIR)/xovi.cpp" -H "$(BUILD_DIR)/xovi.h" -m "$(BUILD_DIR)/manifest.json" --manifest-entry xovi-language.so --manifest-enabled true xovi-language.xovi
 	qmake -o "$(BUILD_DIR)/Makefile" xovi-language.pro
 	$(MAKE) -C "$(BUILD_DIR)"
 package: all
