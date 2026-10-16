@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.0. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.1. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
