@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.1. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.2. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
@@ -14,14 +14,16 @@ onLanguageSettingsChanged: Language.attachNative(languageSettings)
 | Member | Contract |
 | --- | --- |
 | `availableLanguages` | Observable array of `{code, name}`, scanned from loadable native QM catalogs; English always available |
-| `languageCode` | Current native language; empty until native startup supplies it |
+| `languageCode` | Native startup language; during a plugin selection retain the previous published language until persistence is confirmed |
+| `nativeLanguageCode` | Actual native property readback, normalized (`en_US` → `en`, hyphens → underscores) |
+| `persistedLanguageCode`, `persistenceSource` | Last selection's saved-language readback and fixed configuration path inspected; diagnostic only |
 | `ready` | A live writable native LanguageSettings object is attached |
 | `lastScanTime` | Human-readable scan timestamp |
 | `attachNative(QObject*)` | Idempotent; validates property/notify signal, disconnects old object before rebinding |
-| `selectLanguage(code)` | Returns bool. Rejects unknown codes or missing native object; writes native `languageCode`, checks readback |
+| `selectLanguage(code)` | Returns request acceptance, not completion. Writes native `languageCode`, then checks native/saved values after setter callbacks unwind |
 | `selectionPending` | Selection in flight; native acceptance and saved configuration are checked, up to three seconds |
 | `selectionPersisted` | Requested native value matches the saved authoritative `Language` setting; only then may Intro advance |
-| `selectionError` | Empty or `native-unavailable`, `native-replaced`, `selection-conflict`, `language-unavailable`, `native-rejected`, `persistence-unconfirmed` |
+| `selectionError` | Empty or `native-unavailable`, `native-replaced`, `selection-conflict`, `language-unavailable`, `native-rejected`, `native-unconfirmed`, `persistence-read-error`, `persistence-mismatch`, `persistence-unconfirmed` |
 | `selectionChanged` | Persistence/request state changed; `selectLanguage(true)` alone is not durability confirmation |
 | `displayName(code)` | Local language name from moved language mapping |
 | `rescan()` | Re-read installed native catalogs and emit `languagesChanged` |
@@ -31,7 +33,7 @@ GUI thread only. C++ compatibility clients find application direct child `xoviLa
 
 ## Intro single page integration
 
-Create an independent language step before cloud selection using the existing Ark components. Its model is `Language.availableLanguages`; label is `modelData.name`. Keep the chosen row as an in-memory draft, then call `Language.selectLanguage(code)` from Next. Disable selection while `selectionPending`. Continue only when `selectionPersisted` is true; observe `selectionChanged` for deferred native persistence. Show bilingual loading copy when native language is not ready. Do not create another persistent language field in Intro state.
+The independent language page calls `Language.selectLanguage(code)` immediately on row activation. Disable selection while pending; show current and requested languages separately. Publish the new page language only after saved readback confirms it. Next only navigates; it never repeats select and cannot advance during a pending/failed page request. Errors retain the target and offer retry. All page prompts use a single current-language rendering, never Chinese/English concatenation. Do not create another persistent language field in Intro state.
 
 `CommercialIntro.attachLanguageSettings()` forwards the discovered setup LanguageSettings object into this service. Canonical commercial Intro consumes this API on its independent first page. The singleton provider attaches dynamically-created Intro QML engines to the existing SDK retranslation service.
 
@@ -58,7 +60,7 @@ Responses contain `v`, echoed `id`, `ok`, and `snapshot`; failures add `error:{c
 
 Both QML and IPC use one serialized selection path. Pending selection rejects a new operation as `busy`. Stale expectedRevision returns `conflict`; old instance returns `instance-changed`. Not-ready returns `unavailable` without accepting an operation. Duplicate retained operationId/code returns its recorded state without another write; a different code returns `operation-conflict`. The most recent 64 operations are retained for this process only. Unknown/evicted operation queries return `operation-unknown`; clients must not automatically replay uncertain writes. Completed operation states are historical and immutable; current language/readiness are separate snapshot fields. A new process has a new instanceId and no operation history. Disconnection does not cancel an accepted operation.
 
-Persistence requires native property and saved authoritative Language value to match. Timeout returns `persistence-unconfirmed` without rollback or a claim that nothing was saved. Native replacement/loss or another native selection during confirmation ends the operation with an error. This is configuration readback, not a power-loss durability guarantee.
+Persistence requires normalized native property and saved authoritative Language value to match. Setter/translator notifications are coalesced and checked after the setter unwinds; delayed checks are scoped to their operation ID. A subsequent stable conflicting native value still fails. Timeout reports native/read/mismatch/unconfirmed errors without rollback or a claim that nothing was saved. Native replacement/loss ends the operation with an error. Snapshots additionally expose `nativeLanguageCode`, `persistedLanguageCode` and `persistenceSource` for diagnosis. This is configuration readback, not a power-loss durability guarantee.
 
 Limits: 16 clients, 4096-byte request line, 64-KiB queued output per client, 16 frames per event-loop turn, five-second partial-frame/non-subscriber idle timeout. Oversized/malformed frames, slow clients or unauthenticated peers are disconnected. IDs use `[A-Za-z0-9._:-]{1,128}`. Other protocol errors include `invalid-request`, `unknown-method`, and native selection errors listed above.
 

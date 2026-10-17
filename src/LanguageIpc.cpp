@@ -83,6 +83,8 @@ void Language::startIpc(const QString &path) {
 QJsonObject Language::snapshot() const {
     return {{"instanceId", instanceId_}, {"revision", QString::number(revision_)},
         {"ready", ready()}, {"languageCode", languageCode()},
+        {"nativeLanguageCode", nativeLanguageCode()}, {"persistedLanguageCode", persistedReadback_},
+        {"persistenceSource", persistenceSource_},
         {"availableLanguages", QJsonArray::fromVariantList(languages_)},
         {"operation", operation_.isEmpty() ? QJsonObject{{"state", "idle"}} : operation_}};
 }

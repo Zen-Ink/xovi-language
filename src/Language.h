@@ -23,6 +23,9 @@ class Language : public QObject {
     Q_PROPERTY(bool selectionPending READ selectionPending NOTIFY selectionChanged)
     Q_PROPERTY(bool selectionPersisted READ selectionPersisted NOTIFY selectionChanged)
     Q_PROPERTY(QString selectionError READ selectionError NOTIFY selectionChanged)
+    Q_PROPERTY(QString nativeLanguageCode READ nativeLanguageCode NOTIFY languageChanged)
+    Q_PROPERTY(QString persistedLanguageCode READ persistedLanguageCode NOTIFY selectionChanged)
+    Q_PROPERTY(QString persistenceSource READ persistenceSource NOTIFY selectionChanged)
 public:
     explicit Language(QObject *parent = nullptr, const QString &socketPath = {});
     ~Language() override;
@@ -36,6 +39,9 @@ public:
     bool selectionPending() const { return selectionPending_; }
     bool selectionPersisted() const { return selectionPersisted_; }
     QString selectionError() const { return selectionError_; }
+    QString nativeLanguageCode() const;
+    QString persistedLanguageCode() const { return persistedReadback_; }
+    QString persistenceSource() const { return persistenceSource_; }
     Q_INVOKABLE void rescan();
     Q_INVOKABLE void attachNative(QObject *settings);
     Q_INVOKABLE bool selectLanguage(const QString &code);
@@ -73,6 +79,9 @@ private:
     QTimer debounce_;
     QTimer persistenceTimer_;
     QString requestedCode_, selectionError_;
+    QString initialNativeCode_, persistedReadback_, persistenceSource_;
+    bool writingNative_ = false, nativeTargetObserved_ = false;
+    bool nativeCheckScheduled_ = false;
     bool selectionPending_ = false, selectionPersisted_ = false;
     QElapsedTimer persistenceElapsed_;
     void watchSettings();

@@ -12,6 +12,13 @@
 #include <QFileInfo>
 #include <QUuid>
 
+namespace {
+QString normalizedLanguage(QString code) {
+    code.replace('-', '_');
+    return code == "en_US" ? QStringLiteral("en") : code;
+}
+}
+
 Language::Language(QObject *parent, const QString &socketPath) : QObject(parent),
     instanceId_(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     setObjectName("xoviLanguageV1");
@@ -40,6 +47,9 @@ Language *Language::shared() {
 }
 QString Language::languageCode() const {
     return QCoreApplication::instance()->property("xoviNativeUiLanguage").toString();
+}
+QString Language::nativeLanguageCode() const {
+    return settings_ ? normalizedLanguage(settings_->property("languageCode").toString()) : QString();
 }
 void Language::rescan() {
     QJsonObject names;
@@ -98,15 +108,25 @@ void Language::attachNative(QObject *settings) {
 }
 void Language::synchronize() {
     if (!settings_) return;
-    const auto code = settings_->property("languageCode").toString();
+    const auto code = nativeLanguageCode();
     if (code.isEmpty()) return;
-    QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
-    if (selectionPending_ && code != requestedCode_) {
-        persistenceTimer_.stop();
-        selectionPending_ = selectionPersisted_ = false;
-        selectionError_ = QStringLiteral("selection-conflict");
-        emit selectionChanged();
+    if (selectionPending_) {
+        // Native setter/translator callbacks can run before the setter commits
+        // its property. Inspect after the stack unwinds, never classify an echo
+        // notification's transient value as an external competing operation.
+        if (!writingNative_ && !nativeCheckScheduled_) {
+            nativeCheckScheduled_ = true;
+            const auto operationId = operation_.value("operationId").toString();
+            QTimer::singleShot(0, this, [this, operationId] {
+                nativeCheckScheduled_ = false;
+                if (selectionPending_ && operation_.value("operationId").toString() == operationId)
+                    confirmPersistence();
+            });
+        }
+        // A setter/translator notification is not saved-language evidence.
+        return;
     }
+    QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
     emit languageChanged();
 }
 bool Language::selectLanguage(const QString &code) {
@@ -128,37 +148,62 @@ bool Language::beginSelection(const QString &code, const QString &operationId) {
     for (const auto &row : languages_) if (row.toMap().value("code").toString() == code) found = true;
     if (!found) return failed("language-unavailable");
     requestedCode_ = code;
+    initialNativeCode_ = nativeLanguageCode();
+    nativeTargetObserved_ = false;
+    persistedReadback_.clear();
+    persistenceSource_.clear();
     selectionError_.clear();
     selectionPending_ = true;
     persistenceElapsed_.start();
     emit selectionChanged();
-    if (!settings_ || !settings_->setProperty("languageCode", code) || !settings_ || settings_->property("languageCode").toString() != code)
+    writingNative_ = true;
+    const bool accepted = settings_ && settings_->setProperty("languageCode", code);
+    writingNative_ = false;
+    if (!accepted || !settings_)
         return failed("native-rejected");
     if (!selectionPending_) return false;
     synchronize();
-    confirmPersistence();
     if (selectionPending_) persistenceTimer_.start();
     return true;
 }
 void Language::confirmPersistence() {
-    if (!selectionPending_) return;
+    if (!selectionPending_ || writingNative_) return;
+    const auto nativeCode = nativeLanguageCode();
+    if (nativeCode == requestedCode_) nativeTargetObserved_ = true;
+    else if (nativeTargetObserved_ || nativeCode != initialNativeCode_) {
+        persistenceTimer_.stop();
+        selectionPending_ = selectionPersisted_ = false;
+        selectionError_ = QStringLiteral("selection-conflict");
+        emit selectionChanged();
+        return;
+    }
     QString persistedCode;
+    bool readError = false;
+    persistenceSource_.clear();
     // Same precedence as Core. Native settings are the only writer here.
     for (const auto *path : {"/data/xochitl.conf", "/var/lib/uboot/xochitl/xochitl.conf", "/home/root/.config/remarkable/xochitl.conf"}) {
         if (!QFile::exists(QString::fromLatin1(path))) continue;
+        persistenceSource_ = QString::fromLatin1(path);
         QSettings persisted(QString::fromLatin1(path), QSettings::IniFormat);
         persisted.sync();
-        if (persisted.status() != QSettings::NoError) break;
+        if (persisted.status() != QSettings::NoError) { readError = true; break; }
         persistedCode = persisted.value("Language").toString().replace('-', '_');
         if (!persistedCode.isEmpty()) break;
     }
-    if (persistedCode == "en_US") persistedCode = "en";
-    selectionPersisted_ = settings_ && settings_->property("languageCode").toString() == requestedCode_
+    persistedCode = normalizedLanguage(persistedCode);
+    persistedReadback_ = persistedCode;
+    selectionPersisted_ = !readError && settings_ && nativeLanguageCode() == requestedCode_
         && persistedCode == requestedCode_;
     if (!selectionPersisted_ && persistenceElapsed_.elapsed() < 3000) return;
     persistenceTimer_.stop();
     selectionPending_ = false;
-    if (!selectionPersisted_) selectionError_ = QStringLiteral("persistence-unconfirmed");
+    if (selectionPersisted_) {
+        selectionError_.clear();
+        synchronize();
+    } else if (readError) selectionError_ = QStringLiteral("persistence-read-error");
+    else if (nativeLanguageCode() != requestedCode_) selectionError_ = QStringLiteral("native-unconfirmed");
+    else if (!persistedCode.isEmpty()) selectionError_ = QStringLiteral("persistence-mismatch");
+    else selectionError_ = QStringLiteral("persistence-unconfirmed");
     emit selectionChanged();
 }
 void Language::watchSettings() {
