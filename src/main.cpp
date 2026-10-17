@@ -2,12 +2,10 @@
 #include "xovi.h"
 #include <QtQml>
 #include <QFile>
-#include "xovi-i18n.h"
 extern "C" void _xovi_construct() {
     qAddPreRoutine(+[]() { Language::shared(); });
     qmlRegisterSingletonType<Language>("org.xovi.Language", 1, 0, "Language",
-        [](QQmlEngine *engine, QJSEngine *) -> QObject * {
-            XoviI18n::service()->attachEngine(engine);
+        [](QQmlEngine *, QJSEngine *) -> QObject * {
             auto *service = Language::shared();
             QQmlEngine::setObjectOwnership(service, QQmlEngine::CppOwnership);
             return service;

@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.2. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.3. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
@@ -39,7 +39,7 @@ The independent language page calls `Language.selectLanguage(code)` immediately 
 
 ## Ownership, refresh and persistence
 
-Native `LanguageSettings.languageCode` remains the persistence owner; the plugin does not write another preferences file. Native notify updates the application `xoviNativeUiLanguage` property, which existing SDK `XoviI18n` services observe to reload each plugin's own catalogs and retranslate attached engines. The singleton provider attaches the Intro engine too. A native QTranslator installation hook moved from manager UI provides startup observation; plugin catalogs cannot become native language authority. Direct property notify also covers English transitions without a new translator installation.
+Native `LanguageSettings.languageCode` remains the persistence owner; the plugin does not write another preferences file. Confirmed native language updates the application `xoviNativeUiLanguage` property. Consumers own their catalogs and observe language changes themselves; Language never creates a cross-plugin translation service or attaches consumer engines to one. The native QTranslator installation hook forwards installation unchanged and observes only `reMarkable_*.qm` for startup; it never owns, removes, or replaces plugin translators. Direct property notify also covers English transitions without a new translator installation. Consumers must not filter the scanned native language list merely because their own translations are missing.
 
 QPointer and receiver-scoped connections protect deleted native objects. Rebinding disconnects both prior signal subscriptions. QQmlEngine ownership stays C++; SDK tracks engines with QPointer. File-watch/debounce refresh formerly in Intro is owned here, rearming atomic replacements. Initial attachment always respects native startup language. The service and code are process-lifetime: install/update requires restarting xochitl, not dlclosing a live QML singleton.
 
