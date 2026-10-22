@@ -4,6 +4,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QMetaProperty>
+#include <QMetaMethod>
+#include <QThread>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -89,6 +92,51 @@ QJsonObject Language::snapshot() const {
         {"operation", operation_.isEmpty() ? QJsonObject{{"state", "idle"}} : operation_}};
 }
 
+QJsonObject Language::bindingDiagnostic() const {
+    QJsonObject result{{"schema", 1}, {"bound", ready()}, {"readOnly", true},
+        {"scope", "bound-settings-and-parent-chain"}, {"publicStartupGetterEstablished", false},
+        {"objectNames", "omitted-unclassified"}, {"propertyValuesRead", false},
+        {"nativeMethodsInvoked", false}};
+    QJsonArray chain;
+    QObject *object = settings_.data();
+    constexpr int maxNodes = 6, maxProperties = 16, maxMethods = 16;
+    // This runs synchronously on the service thread; no event processing or
+    // arbitrary property reads. Never follow children or QObject-valued properties.
+    while (object && chain.size() < maxNodes) {
+        if (object->thread() != QThread::currentThread()) {
+            result["stopReason"] = "different-thread";
+            break;
+        }
+        const auto *meta = object->metaObject();
+        QJsonArray properties, methods;
+        for (int i = 0; i < meta->propertyCount() && i < maxProperties; ++i) {
+            const auto property = meta->property(i);
+            properties.append(QJsonObject{{"name", QString::fromLatin1(property.name()).left(128)},
+                {"type", QString::fromLatin1(property.typeName()).left(128)},
+                {"readable", property.isReadable()}, {"writable", property.isWritable()},
+                {"notify", property.hasNotifySignal()}});
+        }
+        // Prioritize declarations on the actual class over inherited QObject
+        // methods; count/truncation explicitly prevents treating this as complete.
+        for (int i = meta->methodOffset(); i < meta->methodCount() && methods.size() < maxMethods; ++i) {
+            const auto method = meta->method(i);
+            methods.append(QJsonObject{{"signature", QString::fromLatin1(method.methodSignature()).left(256)},
+                {"returnType", QString::fromLatin1(method.typeName()).left(128)},
+                {"access", int(method.access())}, {"kind", int(method.methodType())}});
+        }
+        chain.append(QJsonObject{{"depth", chain.size()},
+            {"className", QString::fromLatin1(meta->className()).left(128)},
+            {"properties", properties}, {"propertyCount", meta->propertyCount()},
+            {"propertiesTruncated", meta->propertyCount() > maxProperties},
+            {"declaredMethods", methods}, {"declaredMethodCount", meta->methodCount() - meta->methodOffset()},
+            {"methodsTruncated", meta->methodCount() - meta->methodOffset() > maxMethods}});
+        object = object->parent();
+    }
+    result["chain"] = chain;
+    result["chainTruncated"] = object != nullptr;
+    return result;
+}
+
 void Language::publish() {
     ++revision_;
     if (!operation_.isEmpty()) {
@@ -154,6 +202,18 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
         send(socket, response);
     };
     if (request.value("v") != QJsonValue(1) || !validId(id)) { reply(false, "invalid-request"); return; }
+    if (method == "binding_diagnostic") {
+        if (request.size() != 3) { reply(false, "invalid-request"); return; }
+        QJsonObject response{{"v", 1}, {"id", id}, {"ok", true}, {"instanceId", instanceId_},
+            {"revision", QString::number(revision_)}, {"diagnostic", bindingDiagnostic()}};
+        if (QJsonDocument(response).toJson(QJsonDocument::Compact).size() > 32768) {
+            response.remove("diagnostic");
+            response["ok"] = false;
+            response["error"] = QJsonObject{{"code", "diagnostic-budget-exceeded"}};
+        }
+        send(socket, response);
+        return;
+    }
     if (method == "get" || method == "subscribe") {
         const auto op = request.value("operationId").toString();
         if (request.size() != 3 && !(method == "get" && request.size() == 5

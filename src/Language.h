@@ -69,6 +69,7 @@ private:
     void handleRequest(QLocalSocket *socket, const QJsonObject &request);
     void send(QLocalSocket *socket, const QJsonObject &message);
     QJsonObject snapshot() const;
+    QJsonObject bindingDiagnostic() const;
     void publish();
     bool beginSelection(const QString &code, const QString &operationId);
     QVariantList languages_;

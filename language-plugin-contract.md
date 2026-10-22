@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.3. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.4. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
@@ -67,6 +67,41 @@ Limits: 16 clients, 4096-byte request line, 64-KiB queued output per client, 16 
 Host diagnostic: `qmake -o build/native/serve/Makefile tools/serve.pro && make -C build/native/serve`, then `build/native/serve/language-serve /absolute/project/private/control.sock [catalog.rcc]`. This runs the real service with no mock native settings; stdin `rescan` refreshes actual catalogs and `quit` stops it. Device preferences are not written, and success here does not validate native persistence.
 
 ## Installation and build
+
+### Explicit binding diagnostic (0.2.4)
+
+On the existing same-UID language socket send one line:
+`{"v":1,"id":"qa-binding","method":"binding_diagnostic"}`.
+No extra fields, object selectors or native method names are accepted. This is a
+read-only operation; it does not open pages, select a language, modify operation
+history/revision, or subscribe. Existing get/subscribe/select remain unchanged.
+
+Response: `{v:1,id,ok:true,instanceId,revision,diagnostic:{schema:1,bound,
+readOnly:true,scope:"bound-settings-and-parent-chain",publicStartupGetterEstablished:false,
+objectNames:"omitted-unclassified",propertyValuesRead:false,nativeMethodsInvoked:false,
+chain:[...],chainTruncated}}`. Unbound returns an empty chain, not a fake object.
+Each node has depth/className, up to16 property declarations (name/type/readable/
+writable/notify), up to16 methods declared by that class (signature/returnType/
+access/kind), total counts and explicit truncation flags. Qt method access values
+are private0/protected1/public2; kinds are method0/signal1/slot2/constructor3.
+Names/signatures/types are length bounded. No object names, addresses, property
+values, dynamic properties, children or referenced objects are read. Up to6 nodes
+including the bound settings are inspected; crossing QObject thread affinity
+stops traversal with stopReason=different-thread. The response budget is32KiB;
+overflow returns diagnostic-budget-exceeded with no partial diagnostic.
+
+This reveals QObject ownership and declared API only. It does not establish that
+an ancestor is a dependency-injection registry, that a getter returns the same
+settings, or that the holder is startup-accessible. Further source evidence is
+required before introducing automatic attachment.
+
+QA deployment uses the standard language archive upgrade, preserving config and
+language. An xochitl application restart is required (no whole-device reboot).
+After restart collect get/binding_diagnostic before opening the language page;
+if unbound, open the existing native language-and-keyboard page once without
+selecting a language, then collect get/binding_diagnostic again. The diagnostic
+package does not fix startup readiness, and existing post-page readiness is not
+acceptance of a startup fix.
 
 Required load order: `qt-resource-rebuilder >=0.3.0` → `xovi-language` → manager UI / Advanced / commercial Intro. QML persistence consumers require >=0.1.1; IPC consumers require >=0.2.0. The language package is explicitly enabled. Upgrade the consumers together: old manager UI still owns the translator hook and old Advanced packages still inject the settings language section; manager-ui 0.1.2 uses the shared service.
 
