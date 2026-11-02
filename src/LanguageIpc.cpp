@@ -293,6 +293,8 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
     if (selectionPending_) { reply(false, "busy"); return; }
     if (request.value("expectedRevision").toString() != QString::number(revision_)) { reply(false, "conflict"); return; }
     if (!ready()) { reply(false, "unavailable"); return; }
+    qInfo().noquote() << "[xovi-language] select received operation=" << op << "code=" << code;
     const bool accepted = beginSelection(code, op);
+    qInfo().noquote() << "[xovi-language] select replying operation=" << op << "accepted=" << accepted;
     reply(accepted, accepted ? QString() : operation_.value("error").toString(), operation_);
 }

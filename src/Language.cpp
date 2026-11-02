@@ -157,7 +157,9 @@ bool Language::beginSelection(const QString &code, const QString &operationId) {
     persistenceElapsed_.start();
     emit selectionChanged();
     writingNative_ = true;
+    qInfo().noquote() << "[xovi-language] select native-set enter operation=" << operationId << "code=" << code;
     const bool accepted = settings_ && settings_->setProperty("languageCode", code);
+    qInfo().noquote() << "[xovi-language] select native-set exit operation=" << operationId << "accepted=" << accepted;
     writingNative_ = false;
     if (!accepted || !settings_)
         return failed("native-rejected");
@@ -204,6 +206,8 @@ void Language::confirmPersistence() {
     else if (nativeLanguageCode() != requestedCode_) selectionError_ = QStringLiteral("native-unconfirmed");
     else if (!persistedCode.isEmpty()) selectionError_ = QStringLiteral("persistence-mismatch");
     else selectionError_ = QStringLiteral("persistence-unconfirmed");
+    qInfo().noquote() << "[xovi-language] select finished operation=" << operation_.value("operationId").toString()
+                      << "persisted=" << selectionPersisted_ << "error=" << selectionError_;
     emit selectionChanged();
 }
 void Language::watchSettings() {
