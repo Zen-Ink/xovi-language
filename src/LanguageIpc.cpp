@@ -294,11 +294,14 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
         send(socket, response);
     };
     if (request.value("v") != QJsonValue(1) || !validId(id)) { reply(false, "invalid-request"); return; }
-    if (method == "prepare" || method == "finish") {
+    if (method == "prepare" || method == "finish" || method == "return_status") {
         const auto operationId = request.value("operationId").toString();
         if (request.size() != 4 || !validId(operationId)) { reply(false, "invalid-request"); return; }
-        const bool ok = method == "prepare" ? prepareNavigation(operationId) : finishNavigation(operationId);
-        reply(ok, ok ? QString() : QStringLiteral("native-unavailable"));
+        const bool ok = method == "return_status" || (method == "prepare" ? prepareNavigation(operationId) : finishNavigation(operationId));
+        QJsonObject response{{"v", 1}, {"id", id}, {"ok", ok}, {"snapshot", snapshot()}};
+        if (!ok) response["error"] = QJsonObject{{"code", "native-unavailable"}};
+        if (method != "prepare") response["returnState"] = navigationReturnStates_.value(operationId, QStringLiteral("unknown"));
+        send(socket, response);
         return;
     }
     if (method == "binding_diagnostic") {

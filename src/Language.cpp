@@ -113,12 +113,42 @@ void Language::attachLanguageView(QObject *view) {
     if (preparationId_.isEmpty() || !view || view->thread() != thread() || preparedView_ == view) return;
     preparedView_ = view;
     const auto operationId = preparationId_;
+    disconnect(viewVisibleChanged_);
+    const auto visibleIndex = view->metaObject()->indexOfProperty("visible");
+    if (visibleIndex >= 0) {
+        const auto visible = view->metaObject()->property(visibleIndex);
+        if (visible.hasNotifySignal())
+            viewVisibleChanged_ = connect(view, visible.notifySignal(), this,
+                metaObject()->method(metaObject()->indexOfSlot("checkNavigationReturn()")));
+    }
     connect(view, &QObject::destroyed, this, [this, operationId] {
         if (preparationId_ == operationId) {
             preparedView_.clear();
-            preparationId_.clear();
+            rememberNavigationReturn(operationId, QStringLiteral("confirmed"));
         }
     });
+}
+void Language::rememberNavigationReturn(const QString &operationId, const QString &state) {
+    if (!finishedPreparations_.contains(operationId)) {
+        finishedPreparations_.insert(operationId);
+        finishedPreparationOrder_.enqueue(operationId);
+        while (finishedPreparationOrder_.size() > 64) {
+            const auto expired = finishedPreparationOrder_.dequeue();
+            finishedPreparations_.remove(expired);
+            navigationReturnStates_.remove(expired);
+        }
+    }
+    navigationReturnStates_[operationId] = state;
+    if (state != "pending" && preparationId_ == operationId) {
+        disconnect(viewVisibleChanged_);
+        preparedView_.clear();
+        preparationId_.clear();
+    }
+}
+void Language::checkNavigationReturn() {
+    if (preparationId_.isEmpty() || navigationReturnStates_.value(preparationId_) != "pending" || !preparedView_) return;
+    if (!preparedView_->property("visible").toBool())
+        rememberNavigationReturn(preparationId_, QStringLiteral("confirmed"));
 }
 bool Language::prepareNavigation(const QString &operationId) {
     if (finishedPreparations_.contains(operationId)) return false;
@@ -135,16 +165,15 @@ bool Language::prepareNavigation(const QString &operationId) {
 }
 bool Language::finishNavigation(const QString &operationId) {
     if ((!preparationId_.isEmpty() && preparationId_ != operationId) || selectionPending_) return false;
-    if (!finishedPreparations_.contains(operationId)) {
-        finishedPreparations_.insert(operationId);
-        finishedPreparationOrder_.enqueue(operationId);
-        while (finishedPreparationOrder_.size() > 64) finishedPreparations_.remove(finishedPreparationOrder_.dequeue());
-    }
-    if (preparationId_.isEmpty()) return true;
+    if (finishedPreparations_.contains(operationId)) return true;
     auto view = preparedView_;
-    preparedView_.clear();
-    preparationId_.clear();
-    if (view) QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection);
+    if (!view || !view->property("visible").toBool()) {
+        rememberNavigationReturn(operationId, QStringLiteral("unknown"));
+        return true;
+    }
+    rememberNavigationReturn(operationId, QStringLiteral("pending"));
+    if (!QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection))
+        rememberNavigationReturn(operationId, QStringLiteral("unknown"));
     return true;
 }
 void Language::synchronize() {

@@ -57,6 +57,7 @@ private slots:
     void synchronize();
     void syncPersistedLanguage();
     void confirmPersistence();
+    void checkNavigationReturn();
 private:
     struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; quint64 traceId = 0; };
     QLocalServer server_;
@@ -83,6 +84,9 @@ private:
     QString preparationId_;
     QSet<QString> finishedPreparations_;
     QQueue<QString> finishedPreparationOrder_;
+    QHash<QString, QString> navigationReturnStates_;
+    QMetaObject::Connection viewVisibleChanged_;
+    void rememberNavigationReturn(const QString &operationId, const QString &state);
     bool prepareNavigation(const QString &operationId);
     bool finishNavigation(const QString &operationId);
     QMetaObject::Connection changed_, destroyed_;
