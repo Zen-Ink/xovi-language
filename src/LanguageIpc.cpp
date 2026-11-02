@@ -1,4 +1,5 @@
 #include "Language.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -300,7 +301,13 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
         const bool ok = method == "return_status" || (method == "prepare" ? prepareNavigation(operationId) : finishNavigation(operationId));
         QJsonObject response{{"v", 1}, {"id", id}, {"ok", ok}, {"snapshot", snapshot()}};
         if (!ok) response["error"] = QJsonObject{{"code", "native-unavailable"}};
-        if (method != "prepare") response["returnState"] = navigationReturnStates_.value(operationId, QStringLiteral("unknown"));
+        if (method != "prepare") {
+            const auto state = navigationReturnStates_.value(operationId, QStringLiteral("unknown"));
+            response["returnState"] = state;
+            qInfo().noquote() << "[xovi-language] return diagnostic response operation=" << operationId
+                              << "request=" << id << "method=" << method << "state=" << state
+                              << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
+        }
         send(socket, response);
         return;
     }

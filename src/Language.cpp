@@ -123,6 +123,8 @@ void Language::attachLanguageView(QObject *view) {
     }
     connect(view, &QObject::destroyed, this, [this, operationId] {
         if (preparationId_ == operationId) {
+            qInfo().noquote() << "[xovi-language] return diagnostic page-destroyed operation=" << operationId
+                              << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
             preparedView_.clear();
             rememberNavigationReturn(operationId, QStringLiteral("confirmed"));
         }
@@ -139,6 +141,8 @@ void Language::rememberNavigationReturn(const QString &operationId, const QStrin
         }
     }
     navigationReturnStates_[operationId] = state;
+    qInfo().noquote() << "[xovi-language] return diagnostic state operation=" << operationId
+                      << "state=" << state << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
     if (state != "pending" && preparationId_ == operationId) {
         disconnect(viewVisibleChanged_);
         preparedView_.clear();
@@ -147,8 +151,11 @@ void Language::rememberNavigationReturn(const QString &operationId, const QStrin
 }
 void Language::checkNavigationReturn() {
     if (preparationId_.isEmpty() || navigationReturnStates_.value(preparationId_) != "pending" || !preparedView_) return;
-    if (!preparedView_->property("visible").toBool())
+    if (!preparedView_->property("visible").toBool()) {
+        qInfo().noquote() << "[xovi-language] return diagnostic page-hidden operation=" << preparationId_
+                          << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
         rememberNavigationReturn(preparationId_, QStringLiteral("confirmed"));
+    }
 }
 bool Language::prepareNavigation(const QString &operationId) {
     if (finishedPreparations_.contains(operationId)) return false;
@@ -172,6 +179,17 @@ bool Language::finishNavigation(const QString &operationId) {
         return true;
     }
     rememberNavigationReturn(operationId, QStringLiteral("pending"));
+    // Bounded GUI-event-loop markers distinguish delayed dispatch from a slow
+    // IPC handler; they neither close the page nor alter return state.
+    auto elapsed = std::make_shared<QElapsedTimer>();
+    elapsed->start();
+    for (const int delay : {0, 200, 500, 1000, 2000}) {
+        QTimer::singleShot(delay, Qt::PreciseTimer, this, [operationId, delay, elapsed] {
+            qInfo().noquote() << "[xovi-language] return diagnostic event-loop operation=" << operationId
+                              << "due-ms=" << delay << "elapsed-ms=" << elapsed->elapsed()
+                              << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
+        });
+    }
     if (!QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection))
         rememberNavigationReturn(operationId, QStringLiteral("unknown"));
     return true;
