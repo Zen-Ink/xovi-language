@@ -121,6 +121,7 @@ void Language::attachLanguageView(QObject *view) {
     });
 }
 bool Language::prepareNavigation(const QString &operationId) {
+    if (finishedPreparations_.contains(operationId)) return false;
     if (!preparationId_.isEmpty()) return preparationId_ == operationId;
     if (ready()) return true;
     if (!navigationHost_) return false;
@@ -133,8 +134,13 @@ bool Language::prepareNavigation(const QString &operationId) {
     return true;
 }
 bool Language::finishNavigation(const QString &operationId) {
+    if ((!preparationId_.isEmpty() && preparationId_ != operationId) || selectionPending_) return false;
+    if (!finishedPreparations_.contains(operationId)) {
+        finishedPreparations_.insert(operationId);
+        finishedPreparationOrder_.enqueue(operationId);
+        while (finishedPreparationOrder_.size() > 64) finishedPreparations_.remove(finishedPreparationOrder_.dequeue());
+    }
     if (preparationId_.isEmpty()) return true;
-    if (preparationId_ != operationId || selectionPending_) return false;
     auto view = preparedView_;
     preparedView_.clear();
     preparationId_.clear();

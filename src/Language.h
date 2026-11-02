@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QHash>
 #include <QQueue>
+#include <QSet>
 #include <QElapsedTimer>
 #include <memory>
 
@@ -80,6 +81,8 @@ private:
     QPointer<QObject> settings_;
     QPointer<QObject> navigationHost_, preparedView_;
     QString preparationId_;
+    QSet<QString> finishedPreparations_;
+    QQueue<QString> finishedPreparationOrder_;
     bool prepareNavigation(const QString &operationId);
     bool finishNavigation(const QString &operationId);
     QMetaObject::Connection changed_, destroyed_;
