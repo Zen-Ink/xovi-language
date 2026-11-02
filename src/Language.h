@@ -55,10 +55,11 @@ private slots:
     void syncPersistedLanguage();
     void confirmPersistence();
 private:
-    struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; };
+    struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; quint64 traceId = 0; };
     QLocalServer server_;
     std::unique_ptr<QFile> socketLock_;
     QHash<QLocalSocket *, Client> clients_;
+    quint64 nextTraceId_ = 0;
     QString instanceId_;
     quint64 revision_ = 0;
     QJsonObject operation_;

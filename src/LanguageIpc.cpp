@@ -95,8 +95,6 @@ void Language::startIpc(const QString &path) {
         while (server_.hasPendingConnections()) {
             auto *socket = server_.nextPendingConnection();
             if (!socket) continue;
-            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
-                qInfo().noquote() << "[xovi-language] IPC accepted after select elapsed-ms=" << persistenceElapsed_.elapsed();
             struct ucred peer{};
             socklen_t length = sizeof(peer);
             if (clients_.size() >= maxClients || getsockopt(int(socket->socketDescriptor()),
@@ -109,11 +107,24 @@ void Language::startIpc(const QString &path) {
             connect(deadline, &QTimer::timeout, socket, &QLocalSocket::abort);
             deadline->start();
             socket->setReadBufferSize(maxFrame + 1);
-            clients_.insert(socket, {{}, false, deadline});
+            const auto traceId = ++nextTraceId_;
+            clients_.insert(socket, {{}, false, deadline, traceId});
+            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                qInfo().noquote() << "[xovi-language] IPC accept connection=" << traceId
+                                  << "elapsed-ms=" << persistenceElapsed_.elapsed()
+                                  << "buffered=" << socket->bytesAvailable();
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+                if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                    qInfo().noquote() << "[xovi-language] IPC disconnect connection=" << clients_.value(socket).traceId
+                                      << "elapsed-ms=" << persistenceElapsed_.elapsed();
                 clients_.remove(socket); socket->deleteLater();
             });
-            connect(socket, &QLocalSocket::readyRead, this, [this, socket] { readClient(socket); });
+            connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+                if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                    qInfo().noquote() << "[xovi-language] IPC readyRead connection=" << clients_.value(socket).traceId
+                                      << "elapsed-ms=" << persistenceElapsed_.elapsed() << "buffered=" << socket->bytesAvailable();
+                readClient(socket);
+            });
             if (socket->bytesAvailable()) readClient(socket);
         }
     });
@@ -217,7 +228,12 @@ void Language::send(QLocalSocket *socket, const QJsonObject &message) {
     if (frame.size() > maxOutput || socket->bytesToWrite() + frame.size() > maxOutput) {
         socket->abort(); return;
     }
-    if (socket->write(frame) != frame.size()) socket->abort();
+    const auto written = socket->write(frame);
+    if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+        qInfo().noquote() << "[xovi-language] IPC write connection=" << clients_.value(socket).traceId
+                          << "elapsed-ms=" << persistenceElapsed_.elapsed() << "id=" << message.value("id").toString()
+                          << "written=" << written << "frame-bytes=" << frame.size();
+    if (written != frame.size()) socket->abort();
 }
 
 void Language::readClient(QLocalSocket *socket) {
@@ -249,6 +265,10 @@ void Language::readClient(QLocalSocket *socket) {
 void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
     const auto id = request.value("id").toString();
     const auto method = request.value("method").toString();
+    if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+        qInfo().noquote() << "[xovi-language] IPC request connection=" << clients_.value(socket).traceId
+                          << "elapsed-ms=" << persistenceElapsed_.elapsed() << "id=" << id
+                          << "method=" << method << "operation=" << request.value("operationId").toString();
     auto reply = [&](bool ok, const QString &error = {}, const QJsonObject &operation = {}) {
         QJsonObject response{{"v", 1}, {"id", id}, {"ok", ok}, {"snapshot", snapshot()}};
         if (!error.isEmpty()) response["error"] = QJsonObject{{"code", error}};
