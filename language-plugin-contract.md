@@ -56,6 +56,12 @@ left intact. Startup failures log their stage and native error for diagnosis.
 An unbound native settings object still permits `get` with `ready:false`; it does
 not make the IPC listener unavailable.
 
+The 0.2.6 startup binding observes the firmware LanguageSettings object's
+languageCodeChanged signal and queues attachment of that same object on the
+application thread. The existing settings-page attachment remains a fallback.
+If the firmware never emits that signal during startup, readiness still requires
+an actual native object; no fabricated settings instance is created.
+
 UTF-8 JSON object per line, protocol `v:1`. Requests:
 
 ```json
