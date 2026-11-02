@@ -7,7 +7,7 @@
 #include <QTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QLockFile>
+#include <QFile>
 #include <QJsonObject>
 #include <QHash>
 #include <QQueue>
@@ -57,7 +57,7 @@ private slots:
 private:
     struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; };
     QLocalServer server_;
-    std::unique_ptr<QLockFile> socketLock_;
+    std::unique_ptr<QFile> socketLock_;
     QHash<QLocalSocket *, Client> clients_;
     QString instanceId_;
     quint64 revision_ = 0;

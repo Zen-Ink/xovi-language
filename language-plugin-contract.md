@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.4. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.5. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
@@ -46,6 +46,15 @@ QPointer and receiver-scoped connections protect deleted native objects. Rebindi
 ## Local IPC v1 (0.2.0+)
 
 Only the xochitl process automatically listens on `/home/root/.local/share/xovi-language/control.sock`. Language owns the server; no Cloud, broker, manager or login dependency is added. Directory mode is 0700, socket mode 0600, and accepted peers must have the server's effective UID (`SO_PEERCRED`). There is no TCP listener or client-supplied preference path. Native settings remain the only preference writer.
+
+The local endpoint holds an exclusive nonblocking kernel `flock` on the stable
+`control.sock.lock` inode. Process exit releases ownership automatically; lock
+file contents, machine ID and boot ID are not ownership evidence. The lock file
+is not unlinked on shutdown. Under that lock, an owned leftover socket is removed
+only after its connection probe reports refused/not found. A live listener is
+left intact. Startup failures log their stage and native error for diagnosis.
+An unbound native settings object still permits `get` with `ready:false`; it does
+not make the IPC listener unavailable.
 
 UTF-8 JSON object per line, protocol `v:1`. Requests:
 

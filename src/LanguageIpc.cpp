@@ -7,6 +7,9 @@
 #include <QMetaProperty>
 #include <QMetaMethod>
 #include <QThread>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -31,32 +34,59 @@ Language::~Language() {
 }
 
 void Language::startIpc(const QString &path) {
+    const auto failed = [](const char *stage, int error = 0) {
+        qWarning("[xovi-language] IPC startup failed: stage=%s error=%d", stage, error);
+    };
     const auto directory = QFileInfo(path).absolutePath();
     const auto directoryBytes = QFile::encodeName(directory);
     const auto socketBytes = QFile::encodeName(path);
-    if (!QFileInfo(path).isAbsolute() || socketBytes.size() >= int(sizeof(sockaddr_un{}.sun_path))) return;
+    if (!QFileInfo(path).isAbsolute() || socketBytes.size() >= int(sizeof(sockaddr_un{}.sun_path))) {
+        failed("socket-path"); return;
+    }
     struct stat info{};
     if (::lstat(directoryBytes.constData(), &info) != 0) {
-        if (!QDir().mkpath(directory) || ::chmod(directoryBytes.constData(), 0700)) return;
+        if (!QDir().mkpath(directory) || ::chmod(directoryBytes.constData(), 0700)) {
+            failed("create-directory", errno); return;
+        }
     }
     if (::lstat(directoryBytes.constData(), &info) || !S_ISDIR(info.st_mode)
-        || info.st_uid != geteuid() || (info.st_mode & 0077)) return;
-    socketLock_ = std::make_unique<QLockFile>(path + ".lock");
-    socketLock_->setStaleLockTime(0);
-    if (!socketLock_->tryLock(0)) return;
+        || info.st_uid != geteuid() || (info.st_mode & 0077)) {
+        failed("directory-access", errno); return;
+    }
+    // This endpoint is local to one kernel. Keep a stable lock inode and let the
+    // kernel release ownership on exit, independent of machine-id/boot metadata.
+    const auto lockPath = QFile::encodeName(path + ".lock");
+    const int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) { failed("open-lock", errno); return; }
+    auto lock = std::make_unique<QFile>();
+    if (!lock->open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
+        failed("adopt-lock", int(lock->error())); ::close(fd); return;
+    }
+    if (::fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_uid != geteuid()) {
+        failed("lock-owner", errno); return;
+    }
+    if (::flock(fd, LOCK_EX | LOCK_NB)) { failed("lock-busy", errno); return; }
     if (::lstat(socketBytes.constData(), &info) == 0) {
-        if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid()) return;
+        if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid()) {
+            failed("socket-owner"); return;
+        }
         QLocalSocket probe;
         probe.connectToServer(path);
-        if (probe.waitForConnected(100)) return;
+        if (probe.waitForConnected(100)) { failed("already-listening"); return; }
         if (probe.error() != QLocalSocket::ConnectionRefusedError
-            && probe.error() != QLocalSocket::ServerNotFoundError) return;
-        if (!QLocalServer::removeServer(path)) return;
+            && probe.error() != QLocalSocket::ServerNotFoundError) {
+            failed("socket-probe", int(probe.error())); return;
+        }
+        if (!QLocalServer::removeServer(path)) { failed("remove-stale-socket", errno); return; }
     }
     server_.setSocketOptions(QLocalServer::UserAccessOption);
     server_.setMaxPendingConnections(maxClients);
-    if (!server_.listen(path)) return;
-    if (::chmod(socketBytes.constData(), 0600)) { server_.close(); return; }
+    if (!server_.listen(path)) { failed("listen", int(server_.serverError())); return; }
+    if (::chmod(socketBytes.constData(), 0600)) {
+        failed("socket-access", errno); server_.close(); return;
+    }
+    socketLock_ = std::move(lock);
+    qInfo("[xovi-language] Local language endpoint listening");
     connect(&server_, &QLocalServer::newConnection, this, [this] {
         while (server_.hasPendingConnections()) {
             auto *socket = server_.nextPendingConnection();
