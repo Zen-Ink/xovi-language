@@ -9,7 +9,9 @@ AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
             }
             onLanguageSettingsChanged: Language.attachNative(languageSettings)
             function xoviLanguageClose() {
+                console.info("[xovi-language] return diagnostic close-enter epoch-ms=" + Date.now() + " visible=" + root.visible)
                 if (root.visible) root.close()
+                console.info("[xovi-language] return diagnostic close-exit epoch-ms=" + Date.now() + " visible=" + root.visible)
             }
         }
     END TRAVERSE
