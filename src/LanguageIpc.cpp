@@ -95,6 +95,8 @@ void Language::startIpc(const QString &path) {
         while (server_.hasPendingConnections()) {
             auto *socket = server_.nextPendingConnection();
             if (!socket) continue;
+            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                qInfo().noquote() << "[xovi-language] IPC accepted after select elapsed-ms=" << persistenceElapsed_.elapsed();
             struct ucred peer{};
             socklen_t length = sizeof(peer);
             if (clients_.size() >= maxClients || getsockopt(int(socket->socketDescriptor()),
@@ -271,10 +273,12 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
         if (request.size() != 3 && !(method == "get" && request.size() == 5
             && validId(op) && request.contains("instanceId"))) { reply(false, "invalid-request"); return; }
         if (!op.isEmpty()) {
+            qInfo().noquote() << "[xovi-language] operation query received operation=" << op;
             if (request.value("instanceId").toString() != instanceId_) { reply(false, "instance-changed"); return; }
             if (!operations_.contains(op)) { reply(false, "operation-unknown"); return; }
         }
         reply(true, {}, operations_.value(op));
+        if (!op.isEmpty()) qInfo().noquote() << "[xovi-language] operation query reply queued operation=" << op;
         if (method == "subscribe" && clients_.contains(socket)) clients_[socket].subscribed = true;
         return;
     }
