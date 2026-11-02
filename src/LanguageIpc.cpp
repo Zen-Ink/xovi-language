@@ -109,10 +109,10 @@ void Language::startIpc(const QString &path) {
             socket->setReadBufferSize(maxFrame + 1);
             const auto traceId = ++nextTraceId_;
             clients_.insert(socket, {{}, false, deadline, traceId});
+            char byte;
+            const auto peekResult = ::recv(int(socket->socketDescriptor()), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+            const int peekError = peekResult < 0 ? errno : 0;
             if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000) {
-                char byte;
-                const auto peekResult = ::recv(int(socket->socketDescriptor()), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-                const int peekError = peekResult < 0 ? errno : 0;
                 qInfo().noquote() << "[xovi-language] IPC accept connection=" << traceId
                                   << "elapsed-ms=" << persistenceElapsed_.elapsed()
                                   << "buffered=" << socket->bytesAvailable()
@@ -130,7 +130,13 @@ void Language::startIpc(const QString &path) {
                                       << "elapsed-ms=" << persistenceElapsed_.elapsed() << "buffered=" << socket->bytesAvailable();
                 readClient(socket);
             });
-            if (socket->bytesAvailable()) readClient(socket);
+            if (peekResult > 0 && !socket->bytesAvailable()) {
+                const bool ready = socket->waitForReadyRead(0);
+                if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                    qInfo().noquote() << "[xovi-language] IPC immediate-read connection=" << traceId
+                                      << "elapsed-ms=" << persistenceElapsed_.elapsed() << "ready=" << ready;
+            }
+            if (clients_.contains(socket) && socket->bytesAvailable()) readClient(socket);
         }
     });
 }
