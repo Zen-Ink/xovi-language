@@ -102,6 +102,11 @@ including the bound settings are inspected; crossing QObject thread affinity
 stops traversal with stopReason=different-thread. The response budget is32KiB;
 overflow returns diagnostic-budget-exceeded with no partial diagnostic.
 
+Since 0.2.8, `startupContexts` reports whether the named `languageSettings`
+context property resolves to an object in up to eight GUI windows' QML contexts
+and their root contexts. It reports only scope and class name; it does not read
+the settings value, bind an object, or create a component.
+
 This reveals QObject ownership and declared API only. It does not establish that
 an ancestor is a dependency-injection registry, that a getter returns the same
 settings, or that the holder is startup-accessible. Further source evidence is

@@ -7,6 +7,10 @@
 #include <QMetaProperty>
 #include <QMetaMethod>
 #include <QThread>
+#include <QGuiApplication>
+#include <QWindow>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -128,6 +132,24 @@ QJsonObject Language::bindingDiagnostic() const {
         {"objectNames", "omitted-unclassified"}, {"propertyValuesRead", false},
         {"nativeMethodsInvoked", false}};
     QJsonArray chain;
+    // Inspect only the named candidate in the GUI window's QML contexts. This
+    // diagnostic never creates a QML component or mutates a native object.
+    QJsonArray contexts;
+    const auto windows = QGuiApplication::allWindows();
+    for (int i = 0; i < windows.size() && i < 8; ++i) {
+        auto *context = QQmlEngine::contextForObject(windows.at(i));
+        if (!context || !context->engine()) continue;
+        for (auto *candidate : {context, context->engine()->rootContext()}) {
+            if (!candidate) continue;
+            const auto value = candidate->contextProperty(QStringLiteral("languageSettings"));
+            auto *object = value.value<QObject *>();
+            contexts.append(QJsonObject{{"scope", candidate == context ? "window" : "root"},
+                {"objectFound", object != nullptr},
+                {"className", object ? QString::fromLatin1(object->metaObject()->className()).left(128) : QString()}});
+            if (candidate == context->engine()->rootContext()) break;
+        }
+    }
+    result["startupContexts"] = contexts;
     QObject *object = settings_.data();
     constexpr int maxNodes = 6, maxProperties = 16, maxMethods = 16;
     // This runs synchronously on the service thread; no event processing or
