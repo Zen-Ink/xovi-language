@@ -93,6 +93,8 @@ void Language::startIpc(const QString &path) {
     socketLock_ = std::move(lock);
     qInfo("[xovi-language] Local language endpoint listening");
     connect(&server_, &QLocalServer::newConnection, this, [this] {
+        if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+            qInfo().noquote() << "[xovi-language] IPC newConnection enter elapsed-ms=" << persistenceElapsed_.elapsed();
         while (server_.hasPendingConnections()) {
             auto *socket = server_.nextPendingConnection();
             if (!socket) continue;
@@ -125,11 +127,14 @@ void Language::startIpc(const QString &path) {
                                       << "elapsed-ms=" << persistenceElapsed_.elapsed();
                 clients_.remove(socket); socket->deleteLater();
             });
-            connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+            connect(socket, &QLocalSocket::readyRead, this, [this, socket, traceId] {
                 if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
                     qInfo().noquote() << "[xovi-language] IPC readyRead connection=" << clients_.value(socket).traceId
                                       << "elapsed-ms=" << persistenceElapsed_.elapsed() << "buffered=" << socket->bytesAvailable();
                 readClient(socket);
+                if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                    qInfo().noquote() << "[xovi-language] IPC readyRead return connection=" << traceId
+                                      << "elapsed-ms=" << persistenceElapsed_.elapsed();
             });
             if (peekResult > 0 && !socket->bytesAvailable()) {
                 const bool ready = socket->waitForReadyRead(0);
@@ -138,7 +143,12 @@ void Language::startIpc(const QString &path) {
                                       << "elapsed-ms=" << persistenceElapsed_.elapsed() << "ready=" << ready;
             }
             if (clients_.contains(socket) && socket->bytesAvailable()) readClient(socket);
+            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+                qInfo().noquote() << "[xovi-language] IPC accept iteration return connection=" << traceId
+                                  << "elapsed-ms=" << persistenceElapsed_.elapsed();
         }
+        if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+            qInfo().noquote() << "[xovi-language] IPC newConnection return elapsed-ms=" << persistenceElapsed_.elapsed();
     });
 }
 
@@ -257,6 +267,24 @@ void Language::send(QLocalSocket *socket, const QJsonObject &message) {
 
 void Language::readClient(QLocalSocket *socket) {
     if (!clients_.contains(socket)) return;
+    static thread_local int readDepth = 0;
+    struct ReadTrace {
+        int &depth;
+        const quint64 connection;
+        const QElapsedTimer &elapsed;
+        ReadTrace(int &d, quint64 c, const QElapsedTimer &e) : depth(d), connection(c), elapsed(e) {
+            ++depth;
+            if (elapsed.isValid() && elapsed.elapsed() < 15000)
+                qInfo().noquote() << "[xovi-language] IPC readClient enter connection=" << connection
+                                  << "depth=" << depth << "elapsed-ms=" << elapsed.elapsed();
+        }
+        ~ReadTrace() {
+            if (elapsed.isValid() && elapsed.elapsed() < 15000)
+                qInfo().noquote() << "[xovi-language] IPC readClient return connection=" << connection
+                                  << "depth=" << depth << "elapsed-ms=" << elapsed.elapsed();
+            --depth;
+        }
+    } trace(readDepth, clients_.value(socket).traceId, persistenceElapsed_);
     auto &client = clients_[socket];
     client.input += socket->read(maxFrame + 1 - client.input.size());
     // Limit each event-loop turn; queued continuation preserves UI responsiveness.
