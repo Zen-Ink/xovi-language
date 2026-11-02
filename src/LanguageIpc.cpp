@@ -244,7 +244,14 @@ void Language::send(QLocalSocket *socket, const QJsonObject &message) {
         qInfo().noquote() << "[xovi-language] IPC write connection=" << clients_.value(socket).traceId
                           << "elapsed-ms=" << persistenceElapsed_.elapsed() << "id=" << message.value("id").toString()
                           << "written=" << written << "frame-bytes=" << frame.size();
-    if (written != frame.size()) socket->abort();
+    if (written != frame.size()) { socket->abort(); return; }
+    const auto queued = socket->bytesToWrite();
+    const bool flushed = socket->flush();
+    if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+        qInfo().noquote() << "[xovi-language] IPC flush connection=" << clients_.value(socket).traceId
+                          << "elapsed-ms=" << persistenceElapsed_.elapsed() << "id=" << message.value("id").toString()
+                          << "queued-before=" << queued << "queued-after=" << socket->bytesToWrite()
+                          << "flushed=" << flushed;
 }
 
 void Language::readClient(QLocalSocket *socket) {
