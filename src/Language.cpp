@@ -106,6 +106,41 @@ void Language::attachNative(QObject *settings) {
     rescan();
     synchronize();
 }
+void Language::attachNavigationHost(QObject *host) {
+    if (host && host->thread() == thread()) navigationHost_ = host;
+}
+void Language::attachLanguageView(QObject *view) {
+    if (preparationId_.isEmpty() || !view || view->thread() != thread() || preparedView_ == view) return;
+    preparedView_ = view;
+    const auto operationId = preparationId_;
+    connect(view, &QObject::destroyed, this, [this, operationId] {
+        if (preparationId_ == operationId) {
+            preparedView_.clear();
+            preparationId_.clear();
+        }
+    });
+}
+bool Language::prepareNavigation(const QString &operationId) {
+    if (!preparationId_.isEmpty()) return preparationId_ == operationId;
+    if (ready()) return true;
+    if (!navigationHost_) return false;
+    preparationId_ = operationId;
+    QVariant opened;
+    if (!QMetaObject::invokeMethod(navigationHost_, "xoviLanguageOpen", Q_RETURN_ARG(QVariant, opened)) || !opened.toBool()) {
+        preparationId_.clear();
+        return false;
+    }
+    return true;
+}
+bool Language::finishNavigation(const QString &operationId) {
+    if (preparationId_.isEmpty()) return true;
+    if (preparationId_ != operationId || selectionPending_) return false;
+    auto view = preparedView_;
+    preparedView_.clear();
+    preparationId_.clear();
+    if (view) QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection);
+    return true;
+}
 void Language::synchronize() {
     if (!settings_) return;
     const auto code = nativeLanguageCode();

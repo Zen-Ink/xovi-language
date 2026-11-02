@@ -44,6 +44,8 @@ public:
     QString persistenceSource() const { return persistenceSource_; }
     Q_INVOKABLE void rescan();
     Q_INVOKABLE void attachNative(QObject *settings);
+    Q_INVOKABLE void attachNavigationHost(QObject *host);
+    Q_INVOKABLE void attachLanguageView(QObject *view);
     Q_INVOKABLE bool selectLanguage(const QString &code);
     Q_INVOKABLE QString displayName(const QString &code) const;
 signals:
@@ -76,6 +78,10 @@ private:
     QVariantList languages_;
     QString lastScanTime_;
     QPointer<QObject> settings_;
+    QPointer<QObject> navigationHost_, preparedView_;
+    QString preparationId_;
+    bool prepareNavigation(const QString &operationId);
+    bool finishNavigation(const QString &operationId);
     QMetaObject::Connection changed_, destroyed_;
     QFileSystemWatcher watcher_;
     QTimer debounce_;

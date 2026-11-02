@@ -3,8 +3,14 @@ AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
     TRAVERSE Background[.id=root]
         LOCATE AFTER ALL
         INSERT {
-            Component.onCompleted: Language.attachNative(languageSettings)
+            Component.onCompleted: {
+                Language.attachLanguageView(root)
+                Language.attachNative(languageSettings)
+            }
             onLanguageSettingsChanged: Language.attachNative(languageSettings)
+            function xoviLanguageClose() {
+                if (root.visible) root.close()
+            }
         }
     END TRAVERSE
     TRAVERSE Background > Component[.id=languageDialog] > SelectionComponent[.objectName="SystemLanguageDialog"]
@@ -15,6 +21,22 @@ AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
     TRAVERSE Background > ColumnLayout[.id=column] > ArkControls.Cell[.id=languages] > ArkControls.CellItem[.objectName="SystemLanguage"]
         LOCATE BEFORE status
         REPLACE status WITH { status: Language.displayName(languageSettings.languageCode) }
+    END TRAVERSE
+END AFFECT
+AFFECT /qml/device/view/main/MainView.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE Background[.id=root]
+        LOCATE AFTER ALL
+        INSERT {
+            function xoviLanguageOpen() {
+                if (!root.windowNavigator) return false
+                root.windowNavigator.open("settings/window/language")
+                return true
+            }
+            property QtObject xoviLanguageNavigationCapture: QtObject {
+                Component.onCompleted: Language.attachNavigationHost(root)
+            }
+        }
     END TRAVERSE
 END AFFECT
 AFFECT /qt/qml/xofm/libs/localization/qml/LanguageSelector.qml

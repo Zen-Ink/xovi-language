@@ -276,6 +276,13 @@ void Language::handleRequest(QLocalSocket *socket, const QJsonObject &request) {
         send(socket, response);
     };
     if (request.value("v") != QJsonValue(1) || !validId(id)) { reply(false, "invalid-request"); return; }
+    if (method == "prepare" || method == "finish") {
+        const auto operationId = request.value("operationId").toString();
+        if (request.size() != 4 || !validId(operationId)) { reply(false, "invalid-request"); return; }
+        const bool ok = method == "prepare" ? prepareNavigation(operationId) : finishNavigation(operationId);
+        reply(ok, ok ? QString() : QStringLiteral("native-unavailable"));
+        return;
+    }
     if (method == "binding_diagnostic") {
         if (request.size() != 3) { reply(false, "invalid-request"); return; }
         QJsonObject response{{"v", 1}, {"id", id}, {"ok", true}, {"instanceId", instanceId_},
