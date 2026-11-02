@@ -109,10 +109,15 @@ void Language::startIpc(const QString &path) {
             socket->setReadBufferSize(maxFrame + 1);
             const auto traceId = ++nextTraceId_;
             clients_.insert(socket, {{}, false, deadline, traceId});
-            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
+            if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000) {
+                char byte;
+                const auto peekResult = ::recv(int(socket->socketDescriptor()), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+                const int peekError = peekResult < 0 ? errno : 0;
                 qInfo().noquote() << "[xovi-language] IPC accept connection=" << traceId
                                   << "elapsed-ms=" << persistenceElapsed_.elapsed()
-                                  << "buffered=" << socket->bytesAvailable();
+                                  << "buffered=" << socket->bytesAvailable()
+                                  << "kernel-peek-result=" << peekResult << "kernel-peek-error=" << peekError;
+            }
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
                 if (clients_.contains(socket) && persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000)
                     qInfo().noquote() << "[xovi-language] IPC disconnect connection=" << clients_.value(socket).traceId
