@@ -109,10 +109,10 @@ void Language::startIpc(const QString &path) {
             socket->setReadBufferSize(maxFrame + 1);
             const auto traceId = ++nextTraceId_;
             clients_.insert(socket, {{}, false, deadline, traceId});
+            char byte;
+            const auto peekResult = ::recv(int(socket->socketDescriptor()), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+            const int peekError = peekResult < 0 ? errno : 0;
             if (persistenceElapsed_.isValid() && persistenceElapsed_.elapsed() < 15000) {
-                char byte;
-                const auto peekResult = ::recv(int(socket->socketDescriptor()), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-                const int peekError = peekResult < 0 ? errno : 0;
                 qInfo().noquote() << "[xovi-language] IPC accept connection=" << traceId
                                   << "elapsed-ms=" << persistenceElapsed_.elapsed()
                                   << "buffered=" << socket->bytesAvailable()
@@ -130,7 +130,11 @@ void Language::startIpc(const QString &path) {
                                       << "elapsed-ms=" << persistenceElapsed_.elapsed() << "buffered=" << socket->bytesAvailable();
                 readClient(socket);
             });
-            if (socket->bytesAvailable()) readClient(socket);
+            // Qt's buffer can still be empty when the kernel already holds the
+            // request. Give Qt a nonblocking chance to service its notifier;
+            // do not consume bytes outside QLocalSocket or wait for new input.
+            if (peekResult > 0 && !socket->bytesAvailable()) socket->waitForReadyRead(0);
+            if (clients_.contains(socket) && socket->bytesAvailable()) readClient(socket);
         }
     });
 }
