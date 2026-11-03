@@ -192,6 +192,8 @@ bool Language::finishNavigation(const QString &operationId) {
     }
     if (!QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection))
         rememberNavigationReturn(operationId, QStringLiteral("unknown"));
+    qInfo().noquote() << "[xovi-language] return diagnostic finish-exit operation=" << operationId
+                      << "elapsed-ms=" << elapsed->elapsed() << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
     return true;
 }
 void Language::synchronize() {
@@ -214,8 +216,20 @@ void Language::synchronize() {
         // A setter/translator notification is not saved-language evidence.
         return;
     }
+    const auto operationId = operation_.value("operationId").toString();
+    QElapsedTimer diagnostic;
+    diagnostic.start();
+    qInfo().noquote() << "[xovi-language] synchronize diagnostic property-enter operation=" << operationId
+                      << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
     QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
+    qInfo().noquote() << "[xovi-language] synchronize diagnostic property-exit operation=" << operationId
+                      << "elapsed-ms=" << diagnostic.elapsed() << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
+    qInfo().noquote() << "[xovi-language] synchronize diagnostic signal-enter operation=" << operationId
+                      << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
+    diagnostic.restart();
     emit languageChanged();
+    qInfo().noquote() << "[xovi-language] synchronize diagnostic signal-exit operation=" << operationId
+                      << "elapsed-ms=" << diagnostic.elapsed() << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
 }
 bool Language::selectLanguage(const QString &code) {
     return beginSelection(code, QUuid::createUuid().toString(QUuid::WithoutBraces));
