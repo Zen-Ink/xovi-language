@@ -85,17 +85,69 @@ QString Language::displayName(const QString &code) const {
 }
 double Language::bindingTimingBegin(int kind) const {
     if (QThread::currentThread() != thread() || !bindingTimingActive_ || kind < 0 || kind >= 3) return -1;
-    ++bindingTimings_[kind].entered;
-    return static_cast<double>(bindingTimingClock_.nsecsElapsed());
+    auto &timing = bindingTimings_[kind];
+    const qint64 now = bindingTimingClock_.nsecsElapsed();
+    ++timing.entered;
+    const qint64 relative = now - bindingTimingWindowStartNs_;
+    if (timing.firstStartNs < 0) timing.firstStartNs = relative;
+    timing.lastStartNs = relative;
+    return static_cast<double>(now);
 }
 void Language::bindingTimingEnd(int kind, double started) const {
     if (QThread::currentThread() != thread() || !bindingTimingActive_ || kind < 0 || kind >= 3) return;
     auto &timing = bindingTimings_[kind];
     if (started < 0 || started < bindingTimingWindowStartNs_) { ++timing.crossedIn; return; }
-    const qint64 duration = qMax<qint64>(0, bindingTimingClock_.nsecsElapsed() - static_cast<qint64>(started));
+    const qint64 now = bindingTimingClock_.nsecsElapsed();
+    const qint64 duration = qMax<qint64>(0, now - static_cast<qint64>(started));
     ++timing.completed;
+    timing.lastEndNs = now - bindingTimingWindowStartNs_;
     timing.totalNs += duration;
     timing.maxNs = qMax(timing.maxNs, duration);
+}
+void Language::bindingTimingTransition(const QString &operationId, const QString &nextPhase) {
+    const qint64 boundary = bindingTimingClock_.nsecsElapsed();
+    const qint64 epoch = QDateTime::currentMSecsSinceEpoch();
+    if (bindingTimingActive_) {
+        if (bindingSnapshotCount_ < 4) {
+            auto &snapshot = bindingSnapshots_[bindingSnapshotCount_++];
+            snapshot.operation = bindingTimingOperation_;
+            snapshot.phase = bindingTimingPhase_;
+            snapshot.end = nextPhase;
+            snapshot.startEpochMs = bindingTimingWindowEpochMs_;
+            snapshot.endEpochMs = epoch;
+            snapshot.durationNs = boundary - bindingTimingWindowStartNs_;
+            for (int kind = 0; kind < 3; ++kind) snapshot.timings[kind] = bindingTimings_[kind];
+        } else {
+            ++bindingSnapshotsDropped_;
+        }
+        bindingTimingActive_ = false;
+    }
+    if (nextPhase.isEmpty()) {
+        for (int index = 0; index < bindingSnapshotCount_; ++index) {
+            const auto &snapshot = bindingSnapshots_[index];
+            for (int kind = 0; kind < 3; ++kind) {
+                const auto &timing = snapshot.timings[kind];
+                qInfo().noquote() << "[xovi-language] binding diagnostic operation=" << snapshot.operation
+                                  << "phase=" << snapshot.phase << "end=" << snapshot.end << "kind=" << kind
+                                  << "start-epoch-ms=" << snapshot.startEpochMs << "end-epoch-ms=" << snapshot.endEpochMs
+                                  << "window-ns=" << snapshot.durationNs << "entered=" << timing.entered
+                                  << "completed=" << timing.completed << "crossed-in=" << timing.crossedIn
+                                  << "open=" << timing.entered - timing.completed << "total-ns=" << timing.totalNs
+                                  << "max-ns=" << timing.maxNs << "first-start-ns=" << timing.firstStartNs
+                                  << "last-start-ns=" << timing.lastStartNs << "last-end-ns=" << timing.lastEndNs;
+            }
+        }
+        if (bindingSnapshotsDropped_) qWarning() << "[xovi-language] binding diagnostic dropped snapshots=" << bindingSnapshotsDropped_;
+        bindingSnapshotCount_ = bindingSnapshotsDropped_ = 0;
+    }
+    if (!nextPhase.isEmpty()) {
+        for (auto &timing : bindingTimings_) timing = {};
+        bindingTimingWindowStartNs_ = bindingTimingClock_.nsecsElapsed();
+        bindingTimingWindowEpochMs_ = QDateTime::currentMSecsSinceEpoch();
+        bindingTimingOperation_ = operationId;
+        bindingTimingPhase_ = nextPhase;
+        bindingTimingActive_ = true;
+    }
 }
 void Language::attachNative(QObject *settings) {
     if (!settings || settings == settings_) return;
@@ -103,6 +155,7 @@ void Language::attachNative(QObject *settings) {
     if (index < 0) return;
     const auto property = settings->metaObject()->property(index);
     if (!property.isWritable() || !property.hasNotifySignal()) return;
+    if (bindingTimingActive_) bindingTimingTransition(bindingTimingOperation_, {});
     disconnect(changed_);
     disconnect(destroyed_);
     persistenceTimer_.stop();
@@ -114,6 +167,7 @@ void Language::attachNative(QObject *settings) {
     changed_ = connect(settings, property.notifySignal(), this,
         metaObject()->method(metaObject()->indexOfSlot("synchronize()")));
     destroyed_ = connect(settings, &QObject::destroyed, this, [this]() {
+        if (bindingTimingActive_) bindingTimingTransition(bindingTimingOperation_, {});
         settings_.clear();
         persistenceTimer_.stop();
         selectionPending_ = selectionPersisted_ = false;
@@ -193,15 +247,14 @@ bool Language::finishNavigation(const QString &operationId) {
     if (finishedPreparations_.contains(operationId)) return true;
     auto view = preparedView_;
     if (!view || !view->property("visible").toBool()) {
+        if (bindingTimingActive_ && bindingTimingOperation_ == operationId)
+            bindingTimingTransition(operationId, {});
         rememberNavigationReturn(operationId, QStringLiteral("unknown"));
         return true;
     }
     rememberNavigationReturn(operationId, QStringLiteral("pending"));
-    if (!bindingTimingActive_) {
-        for (auto &timing : bindingTimings_) timing = {};
-        bindingTimingWindowStartNs_ = bindingTimingClock_.nsecsElapsed();
-        bindingTimingOperation_ = operationId;
-        bindingTimingActive_ = true;
+    if (!bindingTimingActive_ || bindingTimingOperation_ == operationId) {
+        bindingTimingTransition(operationId, QStringLiteral("pending-to-marker"));
     } else {
         qInfo().noquote() << "[xovi-language] binding diagnostic skipped overlapping operation=" << operationId;
     }
@@ -214,15 +267,7 @@ bool Language::finishNavigation(const QString &operationId) {
             const auto markerElapsed = elapsed->elapsed();
             const auto markerEpoch = QDateTime::currentMSecsSinceEpoch();
             if (delay == 0 && bindingTimingActive_ && bindingTimingOperation_ == operationId) {
-                bindingTimingActive_ = false;
-                for (int kind = 0; kind < 3; ++kind) {
-                    const auto &timing = bindingTimings_[kind];
-                    qInfo().noquote() << "[xovi-language] binding diagnostic operation=" << operationId
-                                      << "kind=" << kind << "entered=" << timing.entered
-                                      << "completed=" << timing.completed << "crossed-in=" << timing.crossedIn
-                                      << "open-at-marker=" << timing.entered - timing.completed
-                                      << "total-ns=" << timing.totalNs << "max-ns=" << timing.maxNs;
-                }
+                bindingTimingTransition(operationId, {});
             }
             qInfo().noquote() << "[xovi-language] return diagnostic event-loop operation=" << operationId
                               << "due-ms=" << delay << "elapsed-ms=" << markerElapsed
@@ -275,9 +320,12 @@ bool Language::selectLanguage(const QString &code) {
 }
 bool Language::beginSelection(const QString &code, const QString &operationId) {
     if (selectionPending_) return false;
+    if (bindingTimingActive_) bindingTimingTransition(bindingTimingOperation_, {});
     operation_ = {{"operationId", operationId}, {"requestedCode", code}};
     selectionPersisted_ = false;
     auto failed = [this](const char *error) {
+        if (bindingTimingActive_ && bindingTimingOperation_ == operation_.value("operationId").toString())
+            bindingTimingTransition(bindingTimingOperation_, {});
         persistenceTimer_.stop();
         selectionPending_ = false;
         selectionError_ = QString::fromLatin1(error);
@@ -288,6 +336,7 @@ bool Language::beginSelection(const QString &code, const QString &operationId) {
     bool found = false;
     for (const auto &row : languages_) if (row.toMap().value("code").toString() == code) found = true;
     if (!found) return failed("language-unavailable");
+    bindingTimingTransition(operationId, QStringLiteral("native-setter"));
     requestedCode_ = code;
     initialNativeCode_ = nativeLanguageCode();
     nativeTargetObserved_ = false;
@@ -302,6 +351,8 @@ bool Language::beginSelection(const QString &code, const QString &operationId) {
     const bool accepted = settings_ && settings_->setProperty("languageCode", code);
     qInfo().noquote() << "[xovi-language] select native-set exit operation=" << operationId << "accepted=" << accepted;
     writingNative_ = false;
+    if (bindingTimingActive_ && bindingTimingOperation_ == operationId)
+        bindingTimingTransition(operationId, QStringLiteral("persistence"));
     if (!accepted || !settings_)
         return failed("native-rejected");
     if (!selectionPending_) return false;
@@ -317,6 +368,7 @@ void Language::confirmPersistence() {
         persistenceTimer_.stop();
         selectionPending_ = selectionPersisted_ = false;
         selectionError_ = QStringLiteral("selection-conflict");
+        if (bindingTimingActive_) bindingTimingTransition(bindingTimingOperation_, {});
         emit selectionChanged();
         return;
     }
@@ -349,6 +401,13 @@ void Language::confirmPersistence() {
     else selectionError_ = QStringLiteral("persistence-unconfirmed");
     qInfo().noquote() << "[xovi-language] select finished operation=" << operation_.value("operationId").toString()
                       << "persisted=" << selectionPersisted_ << "error=" << selectionError_;
+    const auto timingOperation = operation_.value("operationId").toString();
+    if (bindingTimingActive_ && bindingTimingOperation_ == timingOperation) {
+        if (selectionPersisted_ && preparationId_ == timingOperation)
+            bindingTimingTransition(timingOperation, QStringLiteral("persisted-to-finish"));
+        else
+            bindingTimingTransition(timingOperation, {});
+    }
     emit selectionChanged();
 }
 void Language::watchSettings() {

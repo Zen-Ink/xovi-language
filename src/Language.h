@@ -61,12 +61,25 @@ private slots:
     void confirmPersistence();
     void checkNavigationReturn();
 private:
-    struct BindingTiming { quint64 entered = 0, completed = 0, crossedIn = 0; qint64 totalNs = 0, maxNs = 0; };
+    struct BindingTiming {
+        quint64 entered = 0, completed = 0, crossedIn = 0;
+        qint64 totalNs = 0, maxNs = 0, firstStartNs = -1, lastStartNs = -1, lastEndNs = -1;
+    };
+    struct BindingSnapshot {
+        QString operation, phase, end;
+        qint64 startEpochMs = 0, endEpochMs = 0, durationNs = 0;
+        BindingTiming timings[3];
+    };
     mutable BindingTiming bindingTimings_[3];
+    BindingSnapshot bindingSnapshots_[4];
+    int bindingSnapshotCount_ = 0, bindingSnapshotsDropped_ = 0;
     mutable QElapsedTimer bindingTimingClock_;
     qint64 bindingTimingWindowStartNs_ = 0;
+    qint64 bindingTimingWindowEpochMs_ = 0;
     mutable bool bindingTimingActive_ = false;
     QString bindingTimingOperation_;
+    QString bindingTimingPhase_;
+    void bindingTimingTransition(const QString &operationId, const QString &nextPhase);
     struct Client { QByteArray input; bool subscribed = false; QTimer *deadline = nullptr; quint64 traceId = 0; };
     QLocalServer server_;
     std::unique_ptr<QFile> socketLock_;
