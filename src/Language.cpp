@@ -22,6 +22,7 @@ QString normalizedLanguage(QString code) {
 Language::Language(QObject *parent, const QString &socketPath) : QObject(parent),
     instanceId_(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     setObjectName("xoviLanguageV1");
+    bindingTimingClock_.start();
     connect(this, &Language::languagesChanged, this, &Language::publish);
     connect(this, &Language::languageChanged, this, &Language::publish);
     connect(this, &Language::selectionChanged, this, &Language::publish);
@@ -73,11 +74,28 @@ void Language::rescan() {
     emit languagesChanged();
 }
 QString Language::displayName(const QString &code) const {
+    const double started = bindingTimingBegin(2);
+    QString result = code;
     for (const auto &entry : languages_) {
         const auto row = entry.toMap();
-        if (row.value("code").toString() == code) return row.value("name").toString();
+        if (row.value("code").toString() == code) { result = row.value("name").toString(); break; }
     }
-    return code;
+    bindingTimingEnd(2, started);
+    return result;
+}
+double Language::bindingTimingBegin(int kind) const {
+    if (QThread::currentThread() != thread() || !bindingTimingActive_ || kind < 0 || kind >= 3) return -1;
+    ++bindingTimings_[kind].entered;
+    return static_cast<double>(bindingTimingClock_.nsecsElapsed());
+}
+void Language::bindingTimingEnd(int kind, double started) const {
+    if (QThread::currentThread() != thread() || !bindingTimingActive_ || kind < 0 || kind >= 3) return;
+    auto &timing = bindingTimings_[kind];
+    if (started < 0 || started < bindingTimingWindowStartNs_) { ++timing.crossedIn; return; }
+    const qint64 duration = qMax<qint64>(0, bindingTimingClock_.nsecsElapsed() - static_cast<qint64>(started));
+    ++timing.completed;
+    timing.totalNs += duration;
+    timing.maxNs = qMax(timing.maxNs, duration);
 }
 void Language::attachNative(QObject *settings) {
     if (!settings || settings == settings_) return;
@@ -179,15 +197,36 @@ bool Language::finishNavigation(const QString &operationId) {
         return true;
     }
     rememberNavigationReturn(operationId, QStringLiteral("pending"));
+    if (!bindingTimingActive_) {
+        for (auto &timing : bindingTimings_) timing = {};
+        bindingTimingWindowStartNs_ = bindingTimingClock_.nsecsElapsed();
+        bindingTimingOperation_ = operationId;
+        bindingTimingActive_ = true;
+    } else {
+        qInfo().noquote() << "[xovi-language] binding diagnostic skipped overlapping operation=" << operationId;
+    }
     // Bounded GUI-event-loop markers distinguish delayed dispatch from a slow
     // IPC handler; they neither close the page nor alter return state.
     auto elapsed = std::make_shared<QElapsedTimer>();
     elapsed->start();
     for (const int delay : {0, 200, 500, 1000, 2000}) {
-        QTimer::singleShot(delay, Qt::PreciseTimer, this, [operationId, delay, elapsed] {
+        QTimer::singleShot(delay, Qt::PreciseTimer, this, [this, operationId, delay, elapsed] {
+            const auto markerElapsed = elapsed->elapsed();
+            const auto markerEpoch = QDateTime::currentMSecsSinceEpoch();
+            if (delay == 0 && bindingTimingActive_ && bindingTimingOperation_ == operationId) {
+                bindingTimingActive_ = false;
+                for (int kind = 0; kind < 3; ++kind) {
+                    const auto &timing = bindingTimings_[kind];
+                    qInfo().noquote() << "[xovi-language] binding diagnostic operation=" << operationId
+                                      << "kind=" << kind << "entered=" << timing.entered
+                                      << "completed=" << timing.completed << "crossed-in=" << timing.crossedIn
+                                      << "open-at-marker=" << timing.entered - timing.completed
+                                      << "total-ns=" << timing.totalNs << "max-ns=" << timing.maxNs;
+                }
+            }
             qInfo().noquote() << "[xovi-language] return diagnostic event-loop operation=" << operationId
-                              << "due-ms=" << delay << "elapsed-ms=" << elapsed->elapsed()
-                              << "epoch-ms=" << QDateTime::currentMSecsSinceEpoch();
+                              << "due-ms=" << delay << "elapsed-ms=" << markerElapsed
+                              << "epoch-ms=" << markerEpoch;
         });
     }
     if (!QMetaObject::invokeMethod(view, "xoviLanguageClose", Qt::QueuedConnection))

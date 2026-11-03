@@ -17,12 +17,24 @@ AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
     END TRAVERSE
     TRAVERSE Background > Component[.id=languageDialog] > SelectionComponent[.objectName="SystemLanguageDialog"]
         LOCATE BEFORE model
-        REPLACE model WITH { model: Language.availableLanguages.map(item => item.code) }
+        REPLACE model WITH {
+            model: (() => {
+                const timing = Language.bindingTimingBegin(0)
+                try { return Language.availableLanguages.map(item => item.code) }
+                finally { Language.bindingTimingEnd(0, timing) }
+            })()
+        }
         REPLACE display WITH { display: (code) => Language.displayName(code) }
     END TRAVERSE
     TRAVERSE Background > ColumnLayout[.id=column] > ArkControls.Cell[.id=languages] > ArkControls.CellItem[.objectName="SystemLanguage"]
         LOCATE BEFORE status
-        REPLACE status WITH { status: Language.displayName(languageSettings.languageCode) }
+        REPLACE status WITH {
+            status: (() => {
+                const timing = Language.bindingTimingBegin(1)
+                try { return Language.displayName(languageSettings.languageCode) }
+                finally { Language.bindingTimingEnd(1, timing) }
+            })()
+        }
     END TRAVERSE
 END AFFECT
 AFFECT /qml/device/view/main/MainView.qml
