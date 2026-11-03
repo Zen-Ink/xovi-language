@@ -13,7 +13,7 @@ extern "C" void _xovi_construct() {
     if (profile && std::strcmp(profile, "1") == 0) {
         char executable[PATH_MAX];
         const auto length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
-        if (length > 0) {
+        if (length > 0 && length < static_cast<ssize_t>(sizeof(executable) - 1)) {
             executable[length] = '\0';
             const char *name = std::strrchr(executable, '/');
             if (name && std::strcmp(name + 1, "xochitl") == 0) {
