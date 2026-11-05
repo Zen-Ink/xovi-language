@@ -1,4 +1,5 @@
 #include "Language.h"
+#include "xovi-i18n.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -22,6 +23,7 @@ QString normalizedLanguage(QString code) {
 Language::Language(QObject *parent, const QString &socketPath) : QObject(parent),
     instanceId_(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     setObjectName("xoviLanguageV1");
+    XoviI18n::prepareCatalog(QStringLiteral("xovi-native-settings"));
     bindingTimingClock_.start();
     connect(this, &Language::languagesChanged, this, &Language::publish);
     connect(this, &Language::languageChanged, this, &Language::publish);

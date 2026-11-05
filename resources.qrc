@@ -1,1 +1,8 @@
-<RCC><qresource prefix="/xovi-language"><file>data/lang_mappings.json</file></qresource></RCC>
+<RCC>
+  <qresource prefix="/xovi-language"><file>data/lang_mappings.json</file></qresource>
+  <qresource prefix="/xovi/i18n/xovi-native-settings">
+    <file alias="xovi-native-settings_en.qm">translations/xovi-native-settings_en.qm</file>
+    <file alias="xovi-native-settings_zh_CN.qm">translations/xovi-native-settings_zh_CN.qm</file>
+    <file alias="xovi-native-settings_zh_TW.qm">translations/xovi-native-settings_zh_TW.qm</file>
+  </qresource>
+</RCC>
