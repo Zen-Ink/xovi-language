@@ -2,6 +2,7 @@
 #include "xovi-i18n.h"
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -441,6 +442,7 @@ void Language::observeTranslator(QTranslator *translator) {
     const auto file = translator->filePath().section('/', -1);
     if (!file.startsWith("reMarkable_") || !file.endsWith(".qm")) return;
     const auto code = translator->language();
+    qInfo().noquote() << "[xovi-language] native translator installed:" << translator->filePath() << "language:" << code;
     auto *app = QCoreApplication::instance();
     if (!app || code.isEmpty()) return;
     auto publish = [code]() {
