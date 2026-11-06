@@ -1,0 +1,85 @@
+VERSION 3.30.0.109
+
+AFFECT /qml/device/view/settings/LanguageAndKeyboard.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE InputBlocker[.id=root]
+        LOCATE AFTER ALL
+        INSERT {
+            Component.onCompleted: {
+                Language.attachLanguageView(root)
+                Language.attachNative(languageSettings)
+            }
+            onLanguageSettingsChanged: Language.attachNative(languageSettings)
+            function xoviLanguageClose() {
+                console.info("[xovi-language] return diagnostic close-enter epoch-ms=" + Date.now() + " visible=" + root.visible)
+                if (root.visible) root.close()
+                console.info("[xovi-language] return diagnostic close-exit epoch-ms=" + Date.now() + " visible=" + root.visible)
+            }
+        }
+    END TRAVERSE
+    TRAVERSE InputBlocker > Component[.id=languageDialog] > SelectionComponent[.objectName="SystemLanguageDialog"]
+        LOCATE BEFORE model
+        REPLACE model WITH {
+            model: (() => {
+                const timing = Language.bindingTimingBegin(0)
+                try { return Language.availableLanguages.map(item => item.code) }
+                finally { Language.bindingTimingEnd(0, timing) }
+            })()
+        }
+        REPLACE display WITH { display: (code) => Language.displayName(code) }
+    END TRAVERSE
+    TRAVERSE InputBlocker > ColumnLayout[.id=column] > ArkControls.Cell[.id=languages] > ArkControls.CellItem[.objectName="SystemLanguage"]
+        LOCATE BEFORE status
+        REPLACE status WITH {
+            status: (() => {
+                const timing = Language.bindingTimingBegin(1)
+                try { return Language.displayName(languageSettings.languageCode) }
+                finally { Language.bindingTimingEnd(1, timing) }
+            })()
+        }
+    END TRAVERSE
+END AFFECT
+AFFECT /qml/device/view/main/MainView.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE Background[.id=root]
+        LOCATE AFTER ALL
+        INSERT {
+            function xoviLanguageOpen() {
+                if (!root.windowNavigator) return false
+                root.windowNavigator.open("settings/window/language")
+                return true
+            }
+            property QtObject xoviLanguageNavigationCapture: QtObject {
+                Component.onCompleted: Language.attachNavigationHost(root)
+            }
+        }
+    END TRAVERSE
+END AFFECT
+AFFECT /qt/qml/xofm/libs/localization/qml/LanguageSelector.qml
+    IMPORT org.xovi.Language 1.0
+    TRAVERSE ListView[.id=root]
+        REPLACE interactive WITH { interactive: contentHeight > height }
+        LOCATE BEFORE model
+        REPLACE model WITH { model: Language.availableLanguages.map(item => item.code) }
+        LOCATE AFTER ALL
+        INSERT {
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Component.onCompleted: Language.attachNative(languageSettings)
+            onLanguageSettingsChanged: Language.attachNative(languageSettings)
+        }
+    END TRAVERSE
+    TRAVERSE ListView > ArkControls.SelectableItem
+        LOCATE BEFORE text
+        REPLACE text WITH { text: Language.displayName(modelData) }
+    END TRAVERSE
+END AFFECT
+AFFECT /qt/qml/xofm/modules/setup/qml/SetupLanguagePage.qml
+    TRAVERSE SetupBasePage > LanguageSelector
+        REPLACE anchors.centerIn WITH {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.max(400, page.contentPosition.topMargin)
+            height: Math.max(0, parent.height - y - Math.max(290, page.contentPosition.bottomMargin))
+        }
+    END TRAVERSE
+END AFFECT

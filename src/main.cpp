@@ -16,6 +16,13 @@ extern "C" void _xovi_construct() {
     if (!release.open(QIODevice::ReadOnly)) return;
     const auto data = release.readAll();
     const char *patch = nullptr;
+#if defined(__arm__)
+    QByteArray version;
+    for (const auto &line : data.split('\n'))
+        if (line.startsWith("IMG_VERSION=")) version = line.mid(12).replace('"', QByteArray()).trimmed();
+    if (version == "3.30.0.109") patch = r$language330Rm2;
+    else
+#endif
     if (data.contains("3.29.")) patch = r$language329;
     else if (data.contains("3.28.")) patch = r$language328;
     else if (data.contains("3.27.")) patch = r$language327;
