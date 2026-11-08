@@ -1,8 +1,10 @@
-version 0.2.29
+version 0.2.30
 depends-on qt-resource-rebuilder:0.3.0
 import? qt-resource-rebuilder$qmldiff_add_external_diff
 override _ZN16QCoreApplication17installTranslatorEP11QTranslator
 import? _ZN16QCoreApplication17installTranslatorEP11QTranslator
+override _ZN16QCoreApplication16removeTranslatorEP11QTranslator
+import? _ZN16QCoreApplication16removeTranslatorEP11QTranslator
 resource language327:qmd/language_3_27.qmd
 resource language328:qmd/language_3_28.qmd
 resource language329:qmd/language_3_29.qmd

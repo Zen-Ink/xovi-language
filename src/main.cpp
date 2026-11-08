@@ -34,3 +34,9 @@ extern "C" bool override$_ZN16QCoreApplication17installTranslatorEP11QTranslator
     if (installed) Language::observeTranslator(translator);
     return installed;
 }
+extern "C" bool override$_ZN16QCoreApplication16removeTranslatorEP11QTranslator(QTranslator *translator) {
+    auto original = reinterpret_cast<bool (*)(QTranslator *)>($_ZN16QCoreApplication16removeTranslatorEP11QTranslator);
+    const bool removed = original(translator);
+    if (removed) Language::forgetTranslator(translator);
+    return removed;
+}

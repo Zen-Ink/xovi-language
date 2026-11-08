@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QPointer>
+#include <QList>
 #include <QVariant>
 #include <QTranslator>
 #include <QFileSystemWatcher>
@@ -20,6 +21,8 @@ class Language : public QObject {
     Q_PROPERTY(QVariant availableLanguages READ availableLanguages NOTIFY languagesChanged)
     Q_PROPERTY(QString languageCode READ languageCode NOTIFY languageChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY languageChanged)
+    Q_PROPERTY(bool readable READ readable NOTIFY languageChanged)
+    Q_PROPERTY(QString languageSource READ languageSource NOTIFY languageChanged)
     Q_PROPERTY(QString lastScanTime READ lastScanTime NOTIFY languagesChanged)
     Q_PROPERTY(bool selectionPending READ selectionPending NOTIFY selectionChanged)
     Q_PROPERTY(bool selectionPersisted READ selectionPersisted NOTIFY selectionChanged)
@@ -33,9 +36,12 @@ public:
     bool ipcListening() const { return server_.isListening(); }
     static Language *shared();
     static void observeTranslator(QTranslator *translator);
+    static void forgetTranslator(QTranslator *translator);
     QVariant availableLanguages() const { return languages_; }
     QString languageCode() const;
     bool ready() const { return !settings_.isNull(); }
+    bool readable() const { return !languageSource().isEmpty(); }
+    QString languageSource() const;
     QString lastScanTime() const { return lastScanTime_; }
     bool selectionPending() const { return selectionPending_; }
     bool selectionPersisted() const { return selectionPersisted_; }
@@ -101,6 +107,16 @@ private:
     QVariantList languages_;
     QString lastScanTime_;
     QPointer<QObject> settings_;
+    struct NativeTranslator {
+        QPointer<QTranslator> object;
+        QMetaObject::Connection destroyed;
+    };
+    QList<NativeTranslator> nativeTranslators_;
+    bool nativeObservationEstablished_ = false;
+    bool nativeRefreshScheduled_ = false;
+    void removeNativeTranslator(QTranslator *translator);
+    void scheduleNativeLanguageRefresh();
+    void refreshNativeLanguage();
     QPointer<QObject> navigationHost_, preparedView_;
     QString preparationId_;
     QSet<QString> finishedPreparations_;

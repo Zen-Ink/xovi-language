@@ -55,6 +55,19 @@ QString Language::languageCode() const {
 QString Language::nativeLanguageCode() const {
     return settings_ ? normalizedLanguage(settings_->property("languageCode").toString()) : QString();
 }
+QString Language::languageSource() const {
+    if (selectionPending_) return {};
+    const auto published = normalizedLanguage(languageCode());
+    if (published.isEmpty()) return {};
+    if (settings_)
+        return nativeLanguageCode() == published ? QStringLiteral("native-settings") : QString();
+    for (const auto &entry : nativeTranslators_) {
+        if (!entry.object) continue;
+        return normalizedLanguage(entry.object->language()) == published
+            ? QStringLiteral("native-translator") : QString();
+    }
+    return nativeObservationEstablished_ && published == "en" ? QStringLiteral("native-source") : QString();
+}
 void Language::rescan() {
     QJsonObject names;
     QFile mappings(":/xovi-language/data/lang_mappings.json");
@@ -166,6 +179,7 @@ void Language::attachNative(QObject *settings) {
     selectionError_ = operation_.isEmpty() ? QString() : QStringLiteral("native-replaced");
     emit selectionChanged();
     settings_ = settings;
+    nativeObservationEstablished_ = true;
     watchSettings();
     changed_ = connect(settings, property.notifySignal(), this,
         metaObject()->method(metaObject()->indexOfSlot("synchronize()")));
@@ -177,12 +191,19 @@ void Language::attachNative(QObject *settings) {
         selectionError_ = QStringLiteral("native-unavailable");
         emit selectionChanged();
         emit languageChanged();
+        scheduleNativeLanguageRefresh();
     });
     rescan();
     synchronize();
 }
 void Language::attachNavigationHost(QObject *host) {
-    if (host && host->thread() == thread()) navigationHost_ = host;
+    if (host && host->thread() == thread()) {
+        navigationHost_ = host;
+        // This existing hook runs when the native MainView is constructed,
+        // after startup translation setup, without opening a settings page.
+        nativeObservationEstablished_ = true;
+        scheduleNativeLanguageRefresh();
+    }
 }
 void Language::attachLanguageView(QObject *view) {
     if (preparationId_.isEmpty() || !view || view->thread() != thread() || preparedView_ == view) return;
@@ -441,20 +462,69 @@ void Language::observeTranslator(QTranslator *translator) {
     if (!translator) return;
     const auto file = translator->filePath().section('/', -1);
     if (!file.startsWith("reMarkable_") || !file.endsWith(".qm")) return;
-    const auto code = translator->language();
-    qInfo().noquote() << "[xovi-language] native translator installed:" << translator->filePath() << "language:" << code;
     auto *app = QCoreApplication::instance();
-    if (!app || code.isEmpty()) return;
-    auto publish = [code]() {
+    if (!app) return;
+    const QPointer<QTranslator> observed(translator);
+    auto publish = [observed]() {
+        if (!observed) return;
         auto *service = shared();
-        // A bound native LanguageSettings is the authority, including English
-        // transitions where Qt removes a translator without installing another.
-        if (service->ready()) service->synchronize();
-        else {
-            QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
-            emit service->languageChanged();
-        }
+        service->removeNativeTranslator(observed.data());
+        NativeTranslator entry;
+        entry.object = observed;
+        entry.destroyed = connect(observed.data(), &QObject::destroyed, service,
+            [service, address = observed.data()] { service->removeNativeTranslator(address); });
+        // Qt searches the most recently installed translator first. Reinstall
+        // moves the same live object to the front, rather than retaining history.
+        service->nativeTranslators_.prepend(entry);
+        service->nativeObservationEstablished_ = true;
+        service->scheduleNativeLanguageRefresh();
     };
     if (QThread::currentThread() == app->thread()) publish();
     else QMetaObject::invokeMethod(app, publish, Qt::QueuedConnection);
+}
+void Language::forgetTranslator(QTranslator *translator) {
+    auto *app = QCoreApplication::instance();
+    if (!app || !translator) return;
+    auto forget = [translator] { shared()->removeNativeTranslator(translator); };
+    if (QThread::currentThread() == app->thread()) forget();
+    else QMetaObject::invokeMethod(app, forget, Qt::QueuedConnection);
+}
+void Language::removeNativeTranslator(QTranslator *translator) {
+    bool removed = false;
+    for (auto it = nativeTranslators_.begin(); it != nativeTranslators_.end();) {
+        if (!it->object || it->object.data() == translator) {
+            disconnect(it->destroyed);
+            it = nativeTranslators_.erase(it);
+            removed = true;
+        } else ++it;
+    }
+    if (removed) scheduleNativeLanguageRefresh();
+}
+void Language::scheduleNativeLanguageRefresh() {
+    if (nativeRefreshScheduled_) return;
+    nativeRefreshScheduled_ = true;
+    QTimer::singleShot(0, this, [this] {
+        nativeRefreshScheduled_ = false;
+        refreshNativeLanguage();
+    });
+}
+void Language::refreshNativeLanguage() {
+    // Selection completion still owns persistence confirmation and publication.
+    // Coalescing remove/install avoids exposing a transient English value.
+    if (selectionPending_) return;
+    if (settings_) { synchronize(); return; }
+    QString code;
+    bool installed = false;
+    for (const auto &entry : nativeTranslators_) {
+        if (!entry.object) continue;
+        installed = true;
+        code = normalizedLanguage(entry.object->language());
+        break;
+    }
+    if (!installed) {
+        if (!nativeObservationEstablished_) return;
+        code = QStringLiteral("en");
+    }
+    QCoreApplication::instance()->setProperty("xoviNativeUiLanguage", code);
+    emit languageChanged();
 }

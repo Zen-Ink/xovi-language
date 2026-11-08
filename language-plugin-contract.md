@@ -1,6 +1,6 @@
 # Language plugin contract v1
 
-Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.5. Existing QML API remains `org.xovi.Language 1.0`.
+Canonical checkout: `rm-xovi-extensions/xovi-language`, an independent nested Git repository owned by extensions. Version: 0.2.30. Existing QML API remains `org.xovi.Language 1.0`.
 
 ## QML API
 
@@ -18,6 +18,8 @@ onLanguageSettingsChanged: Language.attachNative(languageSettings)
 | `nativeLanguageCode` | Actual native property readback, normalized (`en_US` → `en`, hyphens → underscores) |
 | `persistedLanguageCode`, `persistenceSource` | Last selection's saved-language readback and fixed configuration path inspected; diagnostic only |
 | `ready` | A live writable native LanguageSettings object is attached |
+| `readable` | Current published language has a live native source and no selection is pending; independent of writable readiness |
+| `languageSource` | `native-settings`, `native-translator`, or `native-source` (English source text after observed native startup with no native catalog); empty when unconfirmed |
 | `lastScanTime` | Human-readable scan timestamp |
 | `attachNative(QObject*)` | Idempotent; validates property/notify signal, disconnects old object before rebinding |
 | `selectLanguage(code)` | Returns request acceptance, not completion. Writes native `languageCode`, then checks native/saved values after setter callbacks unwind |
@@ -39,7 +41,9 @@ The independent language page calls `Language.selectLanguage(code)` immediately 
 
 ## Ownership, refresh and persistence
 
-Native `LanguageSettings.languageCode` remains the persistence owner; the plugin does not write another preferences file. Confirmed native language updates the application `xoviNativeUiLanguage` property. Consumers own their catalogs and observe language changes themselves; Language never creates a cross-plugin translation service or attaches consumer engines to one. The native QTranslator installation hook forwards installation unchanged and observes only `reMarkable_*.qm` for startup; it never owns, removes, or replaces plugin translators. Direct property notify also covers English transitions without a new translator installation. Consumers must not filter the scanned native language list merely because their own translations are missing.
+Native `LanguageSettings.languageCode` remains the persistence owner; the plugin does not write another preferences file. Confirmed native language updates the application `xoviNativeUiLanguage` property. Consumers own their catalogs and observe language changes themselves; Language never creates a cross-plugin translation service or attaches consumer engines to one. Native QTranslator hooks forward install/remove unchanged and observe only successfully installed `reMarkable_*.qm` catalogs. The service tracks their actual installation order and lifetime, dropping successful removals and destroyed objects; it never owns, removes, or replaces translators itself. Deferred refresh coalesces a native remove/install pair and retains the existing selection-persistence publication boundary. Direct property notify remains authoritative while LanguageSettings is attached. Consumers must not filter the scanned native language list merely because their own translations are missing.
+
+The existing native MainView navigation attachment establishes startup completion without opening the language settings page. After that point, or after observing a native catalog installation, absence of native catalogs means English source text. Before such observation an empty translator set is unconfirmed. An attached settings object's current property or the highest-priority live installed native catalog must agree with the published code before `readable` is true; a saved configuration value is not a source. Plugin-owned translators are excluded. Native catalog removal, destruction, English transitions and an empty catalog directory do not retain a stale readable non-English value. `ready` continues to describe only the writable native settings object.
 
 QPointer and receiver-scoped connections protect deleted native objects. Rebinding disconnects both prior signal subscriptions. QQmlEngine ownership stays C++; SDK tracks engines with QPointer. File-watch/debounce refresh formerly in Intro is owned here, rearming atomic replacements. Initial attachment always respects native startup language. The service and code are process-lifetime: install/update requires restarting xochitl, not dlclosing a live QML singleton.
 
@@ -71,7 +75,7 @@ UTF-8 JSON object per line, protocol `v:1`. Requests:
 {"v":1,"id":"r-return","method":"return_status","operationId":"op1"}
 ```
 
-Responses contain `v`, echoed `id`, `ok`, and `snapshot`; failures add `error:{code}`. Snapshots contain `instanceId`, decimal-string `revision`, `ready`, `languageCode`, `availableLanguages`, and `operation`. Operation is initially `{state:"idle"}`, otherwise `{operationId,requestedCode,state,error}` with state `pending`, `persisted` or `error`. Select and operation-query responses also include the requested `operation` at top level. `ok:true` on select means acceptance, not persistence; inspect its operation state. Querying a retained error operation succeeds (`ok:true`) but still returns that error state. Subscriptions first return a normal snapshot response, then `{v:1,event:"language.changed",snapshot:...}`; events and responses may interleave, so route responses by `id`.
+Responses contain `v`, echoed `id`, `ok`, and `snapshot`; failures add `error:{code}`. Snapshots contain `instanceId`, decimal-string `revision`, `ready`, `readable`, `languageSource`, `languageCode`, `availableLanguages`, and `operation`. Operation is initially `{state:"idle"}`, otherwise `{operationId,requestedCode,state,error}` with state `pending`, `persisted` or `error`. Select and operation-query responses also include the requested `operation` at top level. `ok:true` on select means acceptance, not persistence; inspect its operation state. Querying a retained error operation succeeds (`ok:true`) but still returns that error state. Subscriptions first return a normal snapshot response, then `{v:1,event:"language.changed",snapshot:...}`; events and responses may interleave, so route responses by `id`.
 
 Both QML and IPC use one serialized selection path. Pending selection rejects a new operation as `busy`. Stale expectedRevision returns `conflict`; old instance returns `instance-changed`. Not-ready returns `unavailable` without accepting an operation. Duplicate retained operationId/code returns its recorded state without another write; a different code returns `operation-conflict`. The most recent 64 operations are retained for this process only. Unknown/evicted operation queries return `operation-unknown`; clients must not automatically replay uncertain writes. Completed operation states are historical and immutable; current language/readiness are separate snapshot fields. A new process has a new instanceId and no operation history. Disconnection does not cancel an accepted operation.
 
