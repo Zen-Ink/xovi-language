@@ -1,4 +1,5 @@
 ARCH ?= native
+NFJ_PLUGIN_DELIVERY_TOOL ?= $(abspath ../../nfj/install.remarkable.nfj/scripts/publish-native-plugin.py)
 XOVI_REPO ?= $(abspath ../external/xovi)
 BUILD_DIR = $(CURDIR)/build/$(ARCH)
 .PHONY: all package inspect serve install-repo
