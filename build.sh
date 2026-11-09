@@ -11,4 +11,4 @@ case "$arch" in
     *) exit 2 ;;
 esac
 set -u
-exec make -C "$project" ARCH="$arch" "$@"
+exec make -C "$project" -j"${JOBS:-$(nproc)}" ARCH="$arch" "$@"
