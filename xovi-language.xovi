@@ -10,6 +10,7 @@ resource language328:qmd/language_3_28.qmd
 resource language329:qmd/language_3_29.qmd
 resource language330Rm2:qmd/language_3_30_rm2.qmd
 global-meta
+    firmwareGate = true
     id = "xovi-language"
     name = "Language"
     description = "Shared native and plugin language selection"
