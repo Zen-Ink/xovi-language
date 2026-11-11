@@ -1,4 +1,4 @@
-version 0.2.30
+version 0.2.31
 depends-on qt-resource-rebuilder:0.3.0
 import? qt-resource-rebuilder$qmldiff_add_external_diff
 override _ZN16QCoreApplication17installTranslatorEP11QTranslator
@@ -16,6 +16,6 @@ global-meta
     requiresXovi = ">=0.3.0"
     requiresExtensions = "qt-resource-rebuilder:>=0.3.0"
     architectures = "aarch64,arm"
-    xochitlVersions = "3.27.x.x,3.28.x.x,3.29.x.x,3.30.0.109"
+    xochitlVersions = "3.27.x.x,3.28.x.x,3.29.x.x,3.30.x.x"
     entry = "xovi-language.so"
 end
